@@ -298,6 +298,115 @@ This is set as `input-method-function' when the input method is active."
   (with-output-to-temp-buffer "*Help*"
     (princ hangul-input--help-text)))
 
+;;; Term-mode support
+;; In term-char-mode, keys bypass input-method-function.
+;; We intercept printable keys in term-raw-map, compose hangul,
+;; then send composed characters to the subprocess.
+
+(defvar hangul-input-term-mode nil
+  "Non-nil when hangul input is active in term-char-mode.")
+(make-variable-buffer-local 'hangul-input-term-mode)
+
+(defvar hangul-input--term-saved-bindings nil
+  "Saved term-raw-map bindings to restore on deactivation.")
+(make-variable-buffer-local 'hangul-input--term-saved-bindings)
+
+(defun hangul-input-term-send (committed)
+  "Send COMMITTED string to the terminal subprocess."
+  (when (and committed (> (length committed) 0))
+    (term-send-raw-string committed)))
+
+(defun hangul-input-term-process-key ()
+  "Process a key in term-char-mode through hangul input."
+  (interactive)
+  (let* ((key last-command-event)
+         (info (hangul-input--get-layout-info)))
+    (if (not (hangul-input--is-hangul-key-p key info))
+        ;; Not a Jamo: commit composing, send both
+        (progn
+          (when hangul-input--automata-state
+            (hangul-input-term-send (hangul-input--composing-string))
+            (setq hangul-input--automata-state nil))
+          (term-send-raw))
+      ;; Jamo: process through automata
+      (let* ((keymap (plist-get info :keymap))
+             (table (plist-get info :combination-table))
+             (type (plist-get info :type))
+             (jamo (hangul-input-automata-map-key key keymap))
+             (res (hangul-input-automata-step
+                   hangul-input--automata-state jamo type table)))
+        ;; Send committed syllable
+        (when (cdr res)
+          (hangul-input-term-send (cdr res)))
+        (setq hangul-input--automata-state (car res))
+        ;; Show composing state in echo area
+        (when hangul-input--automata-state
+          (let ((comp (hangul-input--composing-string)))
+            (when comp (message "한: %s" comp))))))))
+
+(defun hangul-input-term-backspace ()
+  "Handle backspace in term-char-mode hangul input."
+  (interactive)
+  (if hangul-input--automata-state
+      (progn
+        (setq hangul-input--automata-state nil)
+        (message "한:"))
+    (term-send-raw)))
+
+(defun hangul-input-term-commit-and-send ()
+  "Commit current composing state and send RET/space/etc."
+  (interactive)
+  (when hangul-input--automata-state
+    (hangul-input-term-send (hangul-input--composing-string))
+    (setq hangul-input--automata-state nil)
+    (message nil))
+  (term-send-raw))
+
+(defun hangul-input-term-toggle ()
+  "Toggle hangul input in term-char-mode."
+  (interactive)
+  (if hangul-input-term-mode
+      (hangul-input-term-deactivate)
+    (hangul-input-term-activate)))
+
+(defun hangul-input-term-activate ()
+  "Activate hangul input in term-char-mode."
+  (require 'term)
+  (setq hangul-input-term-mode t)
+  (setq hangul-input--automata-state nil)
+  ;; Bind printable keys to our handler
+  (let ((i 33))
+    (while (< i 127)
+      (define-key term-raw-map (char-to-string i) #'hangul-input-term-process-key)
+      (setq i (1+ i))))
+  ;; Bind backspace
+  (define-key term-raw-map (kbd "DEL") #'hangul-input-term-backspace)
+  ;; Bind space, enter to commit-and-send
+  (define-key term-raw-map (kbd "SPC") #'hangul-input-term-commit-and-send)
+  (define-key term-raw-map (kbd "RET") #'hangul-input-term-commit-and-send)
+  ;; Bind C-\ to toggle
+  (define-key term-raw-map (kbd "C-\\") #'hangul-input-term-toggle)
+  (message "Hangul input ON (term-mode, layout: %s)" hangul-input-current-layout-name))
+
+(defun hangul-input-term-deactivate ()
+  "Deactivate hangul input in term-char-mode."
+  (require 'term)
+  ;; Commit any composing state
+  (when hangul-input--automata-state
+    (hangul-input-term-send (hangul-input--composing-string))
+    (setq hangul-input--automata-state nil))
+  (setq hangul-input-term-mode nil)
+  ;; Restore all keys to term-send-raw
+  (let ((i 33))
+    (while (< i 127)
+      (define-key term-raw-map (char-to-string i) #'term-send-raw)
+      (setq i (1+ i))))
+  (define-key term-raw-map (kbd "DEL") #'term-send-raw)
+  (define-key term-raw-map (kbd "SPC") #'term-send-raw)
+  (define-key term-raw-map (kbd "RET") #'term-send-raw)
+  (define-key term-raw-map (kbd "C-\\") #'term-send-raw)
+  (message "Hangul input OFF (term-mode)"))
+
 ;;; Registration
 
 (register-input-method
