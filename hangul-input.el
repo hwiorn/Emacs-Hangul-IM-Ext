@@ -9,6 +9,9 @@
 
 ;; This package ports the Online-HanGeul-IME logic to Emacs.
 ;; It supports standard Hangul composition (2-set, 3-set) and Ahnmatae (chording) input.
+;;
+;; Uses `register-input-method' + `input-method-function' (like built-in hangul.el),
+;; with a self-contained input loop that works in both GUI and terminal mode.
 
 ;;; Code:
 
@@ -35,17 +38,49 @@
   :type 'boolean
   :group 'hangul-input)
 
-(defvar hangul-input-current-layout-name "3m-Anmatae"
+(defvar hangul-input-current-layout-name "2-KSX5002"
   "Current layout name.")
 
 (defvar hangul-input--buffer nil
   "Buffer for currently pressed keys (for chording).")
 
-(defvar hangul-input--timer nil
-  "Timer for chording commit.")
-
 (defvar hangul-input--automata-state nil
   "State for sequential automata (CHO JUNG JONG).")
+
+(defvar hangul-input--help-text
+  "Hangul Input Method (2-Set, 3-Set, Ahnmatae).
+Use C-\\ to toggle.  M-x hangul-input-set-layout to change layout.")
+
+;;; Layout management
+
+(defun hangul-input-set-layout (name)
+  "Set the current layout to NAME."
+  (interactive
+   (let ((completion-extra-properties
+          (list :annotation-function
+                (lambda (key)
+                  (let ((desc (plist-get (cdr (assoc key hangul-input-layouts)) :description)))
+                    (if desc (format "  -- %s" desc) ""))))))
+     (list (completing-read "Layout: " (mapcar #'car hangul-input-layouts)))))
+  (if (assoc name hangul-input-layouts)
+      (progn
+        (setq hangul-input-current-layout-name name)
+        (message "Layout: %s" name))
+    (error "Unknown layout: %s" name)))
+
+(defun hangul-input--get-layout-info ()
+  "Return resolved layout info plist for current layout."
+  (let ((info (cdr (assoc hangul-input-current-layout-name hangul-input-layouts))))
+    (when info
+      (let ((km-sym (plist-get info :keymap))
+            (ct-sym (plist-get info :combination-table)))
+        (when (and km-sym ct-sym)
+          (list :keymap (symbol-value km-sym)
+                :type (plist-get info :type)
+                :combination-table (symbol-value ct-sym)
+                :description (plist-get info :description)))))))
+
+;;; Toggle modes
 
 (defun hangul-input-toggle-unpacked-mode ()
   "Toggle unpacked mode (Pul-eo-sseu-gi)."
@@ -60,183 +95,214 @@
   (setq hangul-input-automata-nfd-mode hangul-input-nfd-mode)
   (message "Hangul NFD Mode: %s" (if hangul-input-nfd-mode "ON" "OFF")))
 
-(defun hangul-input-set-layout (name)
-  "Set the current layout to NAME."
-  (interactive
-   (let ((completion-extra-properties
-          (list :annotation-function
-                (lambda (key)
-                  (let ((desc (plist-get (cdr (assoc key hangul-input-layouts)) :description)))
-                    (if desc (format "  -- %s" desc) ""))))))
-     (list (completing-read "Layout: " (mapcar #'car hangul-input-layouts)))))
-  (if (assoc name hangul-input-layouts)
-      (setq hangul-input-current-layout-name name)
-    (error "Unknown layout: %s" name)))
+;;; Overlay management (composing character display)
 
-(defun hangul-input--get-layout-info ()
-  "Return resolved layout info plist for current layout.
-Symbols for :keymap and :combination-table are resolved to their values."
-  (let ((info (cdr (assoc hangul-input-current-layout-name hangul-input-layouts))))
-    (when info
-      (let ((km-sym (plist-get info :keymap))
-            (ct-sym (plist-get info :combination-table)))
-        (when (and km-sym ct-sym)
-          (list :keymap (symbol-value km-sym)
-                :type (plist-get info :type)
-                :combination-table (symbol-value ct-sym)
-                :description (plist-get info :description)))))))
+(defun hangul-input--insert-composing (committed composing)
+  "Replace overlay content with COMMITTED text and new COMPOSING text.
+COMMITTED becomes permanent buffer text.  COMPOSING is shown under overlay."
+  (let ((start (overlay-start quail-overlay))
+        (end (overlay-end quail-overlay)))
+    ;; Delete previous composing character
+    (when (and start end (/= start end))
+      (delete-region start end))
+    ;; Insert committed text (permanent)
+    (when (and committed (> (length committed) 0))
+      (insert committed))
+    ;; Insert new composing text (under overlay)
+    (if (and composing (> (length composing) 0))
+        (let ((comp-start (point)))
+          (insert composing)
+          (move-overlay quail-overlay comp-start (point)))
+      (move-overlay quail-overlay (point) (point)))))
 
-(defun hangul-input--update-overlay ()
-  "Update the Quail overlay."
-  (when (and (boundp 'quail-overlay) quail-overlay (overlayp quail-overlay))
-    (let ((info (hangul-input--get-layout-info)))
-      (cond
-       ((eq (plist-get info :type) 'moachigi)
-        (if hangul-input--buffer
-            (let* ((keys (reverse hangul-input--buffer))
-                   (keymap (plist-get info :keymap))
-                   (jamos (mapcar (lambda (k) (hangul-input-automata-map-key k keymap)) keys))
-                   (display-str (apply #'string (delq nil jamos))))
-              (quail-show-guidance)
-              (quail-delete-overlays)
-              (when (fboundp 'quail-show-current-str) (quail-show-current-str))
-              (move-overlay quail-overlay (point) (point))
-              (overlay-put quail-overlay 'before-string
-                           (propertize (if (string= display-str "") (apply #'string keys) display-str)
-                                       'face 'underline)))
-          (quail-delete-overlays)))
-
-       ((or (eq (plist-get info :type) '2set) (eq (plist-get info :type) '3set))
-        (if hangul-input--automata-state
-            (let ((cho (nth 0 hangul-input--automata-state))
-                  (jung (nth 1 hangul-input--automata-state))
-                  (jong (nth 2 hangul-input--automata-state)))
-              (quail-show-guidance)
-              (quail-delete-overlays)
-              (when (fboundp 'quail-show-current-str) (quail-show-current-str))
-              (move-overlay quail-overlay (point) (point))
-              (overlay-put quail-overlay 'before-string
-                           (propertize (hangul-input-automata-compose-syllable cho jung jong)
-                                       'face 'underline)))
-          (quail-delete-overlays)))))))
-
-(defun hangul-input--commit-moachigi ()
-  "Commit the current moachigi buffer."
-  (when hangul-input--buffer
-    (let* ((keys (reverse hangul-input--buffer))
-           (info (hangul-input--get-layout-info))
-           (keymap (plist-get info :keymap))
-           (table (plist-get info :combination-table)))
-      (setq hangul-input--buffer nil)
-      (hangul-input--update-overlay)
-      (let ((results (hangul-input-automata-resolve-moachigi keys keymap table)))
-        (dolist (char results)
-          (insert char)))))
-  (setq hangul-input--timer nil))
-
-(defun hangul-input--commit-automata ()
-  "Commit the current automata state."
+(defun hangul-input--composing-string ()
+  "Return the current composing string from automata state."
   (when hangul-input--automata-state
-    (let ((cho (nth 0 hangul-input--automata-state))
-          (jung (nth 1 hangul-input--automata-state))
-          (jong (nth 2 hangul-input--automata-state)))
-      (insert (hangul-input-automata-compose-syllable cho jung jong))
+    (hangul-input-automata-compose-syllable
+     (nth 0 hangul-input--automata-state)
+     (nth 1 hangul-input--automata-state)
+     (nth 2 hangul-input--automata-state))))
+
+;;; Sequential (2-set/3-set) input processing
+
+(defun hangul-input--process-seq-key (key)
+  "Process KEY in sequential (2-set/3-set) mode.
+Returns nil to continue the input loop, or throws `hangul-input-exit'."
+  (let* ((info (hangul-input--get-layout-info))
+         (keymap (plist-get info :keymap))
+         (table (plist-get info :combination-table))
+         (type (plist-get info :type))
+         (jamo (hangul-input-automata-map-key key keymap)))
+    (if (and jamo (or (hangul-input-automata--is-cho jamo)
+                      (hangul-input-automata--is-jung jamo)
+                      (hangul-input-automata--is-jong jamo)))
+        ;; Valid Jamo
+        (let ((res (hangul-input-automata-step
+                    hangul-input--automata-state jamo type table)))
+          (hangul-input--insert-composing
+           (cdr res)
+           (when (car res)
+             (hangul-input-automata-compose-syllable
+              (nth 0 (car res)) (nth 1 (car res)) (nth 2 (car res)))))
+          (setq hangul-input--automata-state (car res)))
+      ;; Not a Jamo: commit and exit
+      (hangul-input--insert-composing (hangul-input--composing-string) nil)
       (setq hangul-input--automata-state nil)
-      (hangul-input--update-overlay))))
+      (setq unread-command-events (list key))
+      (throw 'hangul-input-exit nil))))
 
-(defun hangul-input-method (key)
-  "Input method function."
-  (if (or buffer-read-only (not (numberp key)))
-      (list key)
+(defun hangul-input--process-seq-backspace ()
+  "Handle backspace in sequential mode."
+  (if hangul-input--automata-state
+      (progn
+        (setq hangul-input--automata-state nil)
+        (hangul-input--insert-composing nil nil))
+    ;; No composing state: pass backspace through
+    (throw 'hangul-input-exit nil)))
+
+;;; Moachigi (chording) input processing
+
+(defun hangul-input--moachigi-composing-string ()
+  "Return display string for current moachigi buffer."
+  (when hangul-input--buffer
     (let* ((info (hangul-input--get-layout-info))
-           (type (plist-get info :type)))
-      
-      ;; Unpacked Mode (Pul-eo-sseu-gi)
-      (if hangul-input-unpacked-mode
-          (let* ((keymap (plist-get info :keymap))
-                 (jamo (hangul-input-automata-map-key key keymap)))
-            (if jamo
-                (progn (insert jamo) nil)
-              (list key)))
-        
-        ;; Normal Modes
-        (cond
-         ;; Moachigi Logic
-         ((eq type 'moachigi)
-          (cond
-           ((memq key '(127 8)) ; Backspace
-            (if hangul-input--buffer
-                (progn
-                  (pop hangul-input--buffer)
-                  (if hangul-input--timer (cancel-timer hangul-input--timer))
-                  (if hangul-input--buffer
-                      (setq hangul-input--timer (run-at-time hangul-input-chording-delay nil #'hangul-input--commit-moachigi))
-                    (setq hangul-input--timer nil))
-                  (hangul-input--update-overlay)
-                  nil)
-              (list key)))
-           ((and (> key 32) (< key 127))
-            (push key hangul-input--buffer)
-            (if hangul-input--timer (cancel-timer hangul-input--timer))
-            (setq hangul-input--timer (run-at-time hangul-input-chording-delay nil #'hangul-input--commit-moachigi))
-            (hangul-input--update-overlay)
-            nil)
-           (t
-            (when hangul-input--buffer (hangul-input--commit-moachigi))
-            (list key))))
+           (keymap (plist-get info :keymap))
+           (keys (reverse hangul-input--buffer))
+           (jamos (delq nil (mapcar (lambda (k) (hangul-input-automata-map-key k keymap)) keys))))
+      (if jamos (apply #'string jamos) (apply #'string keys)))))
 
-         ;; Sequential Logic
-         ((or (eq type '2set) (eq type '3set))
-          (cond
-           ((memq key '(127 8)) ; Backspace
-            (if hangul-input--automata-state
-                (progn
-                  ;; Simplified backspace: just clear state (or implement undo)
-                  (setq hangul-input--automata-state nil)
-                  (hangul-input--update-overlay)
-                  nil)
-              (list key)))
-           ((and (> key 32) (< key 127))
-            (let* ((keymap (plist-get info :keymap))
-                   (table (plist-get info :combination-table))
-                   (jamo (hangul-input-automata-map-key key keymap)))
-              (if (and jamo (or (hangul-input-automata--is-cho jamo)
-                                (hangul-input-automata--is-jung jamo)
-                                (hangul-input-automata--is-jong jamo)))
-                  (let ((res (hangul-input-automata-step hangul-input--automata-state jamo type table)))
-                    (when (cdr res) (insert (cdr res)))
-                    (setq hangul-input--automata-state (car res))
-                    (hangul-input--update-overlay)
-                    nil)
-                (progn
-                  (hangul-input--commit-automata)
-                  (list key)))))
-           (t
-            (hangul-input--commit-automata)
-            (list key)))))))))
+(defun hangul-input--commit-moachigi-chord ()
+  "Commit the current moachigi chord buffer."
+  (when hangul-input--buffer
+    (let* ((info (hangul-input--get-layout-info))
+           (keymap (plist-get info :keymap))
+           (table (plist-get info :combination-table))
+           (keys (reverse hangul-input--buffer))
+           (results (hangul-input-automata-resolve-moachigi keys keymap table))
+           (str (mapconcat (lambda (r) (if (stringp r) r (char-to-string r))) results "")))
+      (setq hangul-input--buffer nil)
+      (hangul-input--insert-composing str nil))))
 
-(defun hangul-input-activate (name)
-  "Activate the hangul-input method."
-  (setq hangul-input--buffer nil)
-  (setq hangul-input--automata-state nil)
-  (setq hangul-input-automata-nfd-mode hangul-input-nfd-mode)
-  (when (timerp hangul-input--timer)
-    (cancel-timer hangul-input--timer))
-  (setq hangul-input--timer nil))
+(defun hangul-input--process-moachigi-key (key)
+  "Process KEY in moachigi mode within the input loop."
+  (push key hangul-input--buffer)
+  (hangul-input--insert-composing nil (hangul-input--moachigi-composing-string))
+  ;; Wait for more keys within chording delay
+  (while (not (sit-for hangul-input-chording-delay))
+    (let* ((seq (read-key-sequence nil))
+           (next-key (and (> (length seq) 0) (aref seq 0))))
+      (cond
+       ;; More printable keys: accumulate
+       ((and (numberp next-key) (> next-key 32) (< next-key 127))
+        (push next-key hangul-input--buffer)
+        (hangul-input--insert-composing nil (hangul-input--moachigi-composing-string)))
+       ;; Backspace
+       ((or (memq next-key '(127 8)) (eq next-key 'backspace))
+        (when hangul-input--buffer
+          (pop hangul-input--buffer))
+        (if hangul-input--buffer
+            (hangul-input--insert-composing nil (hangul-input--moachigi-composing-string))
+          (hangul-input--insert-composing nil nil)
+          (throw 'hangul-input-exit nil)))
+       ;; Other key: commit chord and exit
+       (t
+        (hangul-input--commit-moachigi-chord)
+        (setq unread-command-events (listify-key-sequence seq))
+        (throw 'hangul-input-exit nil)))))
+  ;; Timeout: commit chord
+  (hangul-input--commit-moachigi-chord))
 
-(defun hangul-input-deactivate ()
-  "Deactivate the hangul-input method."
-  (when hangul-input--buffer (hangul-input--commit-moachigi))
-  (when hangul-input--automata-state (hangul-input--commit-automata))
-  (when (timerp hangul-input--timer)
-    (cancel-timer hangul-input--timer)))
+;;; Main input method function
 
-;;; Quail Registration
+(defun hangul-input--is-hangul-key-p (key info)
+  "Return non-nil if KEY maps to a valid Jamo in current layout INFO."
+  (and (numberp key) (> key 32) (< key 127)
+       (let* ((keymap (plist-get info :keymap))
+              (jamo (hangul-input-automata-map-key key keymap)))
+         (and jamo (or (hangul-input-automata--is-cho jamo)
+                       (hangul-input-automata--is-jung jamo)
+                       (hangul-input-automata--is-jong jamo))))))
 
-(quail-define-package
- "korean-hangul-input" "Korean" "한" t
- "Hangul Input Method (Ahnmatae, 2-Set, 3-Set)."
- nil t t t t nil nil #'hangul-input-activate #'hangul-input-method)
+(defun hangul-input-translate (key)
+  "Translate KEY through hangul input method.
+This is set as `input-method-function' when the input method is active."
+  (let ((info (hangul-input--get-layout-info)))
+    (if (or buffer-read-only
+            overriding-terminal-local-map
+            overriding-local-map
+            (null info)
+            (not (hangul-input--is-hangul-key-p key info)))
+        ;; Non-hangul key: pass through immediately
+        (list key)
+      ;; Hangul key: enter composition loop
+      (quail-setup-overlays nil)
+      (let ((input-method-function nil)
+            (echo-keystrokes 0)
+            (help-char nil)
+            (type (plist-get info :type)))
+        (unwind-protect
+            (catch 'hangul-input-exit
+              (cond
+               ;; Unpacked mode: just insert Jamo directly
+               (hangul-input-unpacked-mode
+                (let* ((keymap (plist-get info :keymap))
+                       (jamo (hangul-input-automata-map-key key keymap)))
+                  (when jamo (insert (char-to-string jamo)))))
+
+               ;; Sequential (2-set/3-set)
+               ((memq type '(2set 3set))
+                (hangul-input--process-seq-key key)
+                (while t
+                  (let* ((seq (read-key-sequence nil))
+                         (next-key (aref seq 0)))
+                    (cond
+                     ((hangul-input--is-hangul-key-p next-key info)
+                      (hangul-input--process-seq-key next-key))
+                     ((or (and (numberp next-key) (memq next-key '(127 8)))
+                          (eq next-key 'backspace))
+                      (hangul-input--process-seq-backspace))
+                     (t
+                      (hangul-input--insert-composing
+                       (hangul-input--composing-string) nil)
+                      (setq hangul-input--automata-state nil)
+                      (setq unread-command-events
+                            (listify-key-sequence seq))
+                      (throw 'hangul-input-exit nil))))))
+
+               ;; Moachigi (chording)
+               ((eq type 'moachigi)
+                (hangul-input--process-moachigi-key key))))
+          (quail-delete-overlays)))
+      nil)))
+
+;;; Activation/Deactivation
+
+(defun hangul-input-method-activate (name &rest _args)
+  "Activate hangul input method NAME."
+  (setq deactivate-current-input-method-function #'hangul-input-method-deactivate)
+  (setq describe-current-input-method-function #'hangul-input-method-help)
+  (when (eq (selected-window) (minibuffer-window))
+    (add-hook 'minibuffer-exit-hook 'quail-exit-from-minibuffer))
+  (setq hangul-input--buffer nil
+        hangul-input--automata-state nil
+        hangul-input-automata-nfd-mode hangul-input-nfd-mode)
+  (make-local-variable 'input-method-function)
+  (setq input-method-function #'hangul-input-translate))
+
+(defun hangul-input-method-deactivate ()
+  "Deactivate the hangul input method."
+  (kill-local-variable 'input-method-function))
+
+(defun hangul-input-method-help ()
+  "Show help for the hangul input method."
+  (with-output-to-temp-buffer "*Help*"
+    (princ hangul-input--help-text)))
+
+;;; Registration
+
+(register-input-method
+ "korean-hangul-input" "Korean" 'hangul-input-method-activate
+ "한" "Hangul Input Method (2-Set, 3-Set, Ahnmatae)")
 
 (provide 'hangul-input)
 ;;; hangul-input.el ends here

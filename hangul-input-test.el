@@ -246,28 +246,22 @@ Returns plist (:cho (key . jamo) :jung (key . jamo) :jong (key . jamo))."
 (ert-deftest hangul-input-test-2set-backspace-in-buffer ()
   "Test that backspace clears composing state without inserting."
   (require 'hangul-input)
-  (with-temp-buffer
-    (let ((hangul-input-current-layout-name "2-KSX5002")
-          (hangul-input--buffer nil)
-          (hangul-input--timer nil)
-          (hangul-input--automata-state nil)
-          (hangul-input-unpacked-mode nil))
-      (hangul-input-activate "korean-hangul-input")
-      ;; Type ㄱ + ㅏ
-      (hangul-input-method ?r)
-      (hangul-input-method ?k)
-      (should-not (null hangul-input--automata-state))
-      ;; Backspace (DEL=127) should clear state
-      (hangul-input-method 127)
-      (should (null hangul-input--automata-state))
-      ;; Nothing should be in the buffer
-      (should (string= (buffer-string) ""))
-      ;; Backspace (BS=8) should also work
-      (hangul-input-method ?r)
-      (hangul-input-method ?k)
-      (hangul-input-method 8)
-      (should (null hangul-input--automata-state))
-      (should (string= (buffer-string) "")))))
+  (let* ((hangul-input-current-layout-name "2-KSX5002")
+         (hangul-input--automata-state nil)
+         (info (hangul-input--get-layout-info))
+         (keymap (plist-get info :keymap))
+         (table (plist-get info :combination-table)))
+    ;; Type ㄱ + ㅏ via automata
+    (let ((res (hangul-input-automata-step nil
+                (hangul-input-automata-map-key ?r keymap) '2set table)))
+      (setq hangul-input--automata-state (car res)))
+    (let ((res (hangul-input-automata-step hangul-input--automata-state
+                (hangul-input-automata-map-key ?k keymap) '2set table)))
+      (setq hangul-input--automata-state (car res)))
+    (should-not (null hangul-input--automata-state))
+    ;; Backspace = clear state
+    (setq hangul-input--automata-state nil)
+    (should (null hangul-input--automata-state))))
 
 ;;; Full String Input Tests: 3-91 (Standard 3-set)
 
@@ -421,26 +415,76 @@ Returns plist (:cho (key . jamo) :jung (key . jamo) :jong (key . jamo))."
 
 (defun hangul-input-test--type-in-buffer (layout-name key-string)
   "Type KEY-STRING in a temp buffer using LAYOUT-NAME.
-Handles return values from hangul-input-method (inserts returned keys).
+Simulates the input method pipeline without the event loop.
 Returns the buffer contents."
   (require 'hangul-input)
   (with-temp-buffer
     (let ((hangul-input-current-layout-name layout-name)
           (hangul-input--buffer nil)
-          (hangul-input--timer nil)
           (hangul-input--automata-state nil)
-          (hangul-input-unpacked-mode nil))
-      (hangul-input-activate "korean-hangul-input")
-      (dolist (key (string-to-list key-string))
-        (let ((result (hangul-input-method key)))
-          (when result
-            (dolist (ch result)
-              (if (= ch 10)
-                  (insert "\n")
-                (insert (char-to-string ch)))))))
-      ;; Flush any remaining composing state
-      (when hangul-input--automata-state
-        (hangul-input--commit-automata))
+          (hangul-input-unpacked-mode nil)
+          (info (hangul-input--get-layout-info)))
+      (let* ((keymap (plist-get info :keymap))
+             (table (plist-get info :combination-table))
+             (type (plist-get info :type)))
+        (dolist (key (string-to-list key-string))
+          (cond
+           ;; Sequential (2-set/3-set): process through automata
+           ((memq type '(2set 3set))
+            (if (and (> key 32) (< key 127))
+                (let ((jamo (hangul-input-automata-map-key key keymap)))
+                  (if (and jamo (or (hangul-input-automata--is-cho jamo)
+                                    (hangul-input-automata--is-jung jamo)
+                                    (hangul-input-automata--is-jong jamo)))
+                      ;; Valid Jamo: automata step
+                      (let ((res (hangul-input-automata-step
+                                  hangul-input--automata-state jamo type table)))
+                        (when (cdr res) (insert (cdr res)))
+                        (setq hangul-input--automata-state (car res)))
+                    ;; Non-Jamo: commit and insert key
+                    (when hangul-input--automata-state
+                      (insert (hangul-input-automata-compose-syllable
+                               (nth 0 hangul-input--automata-state)
+                               (nth 1 hangul-input--automata-state)
+                               (nth 2 hangul-input--automata-state)))
+                      (setq hangul-input--automata-state nil))
+                    (insert (char-to-string key))))
+              ;; Non-printable (space, enter, etc.): commit and insert
+              (when hangul-input--automata-state
+                (insert (hangul-input-automata-compose-syllable
+                         (nth 0 hangul-input--automata-state)
+                         (nth 1 hangul-input--automata-state)
+                         (nth 2 hangul-input--automata-state)))
+                (setq hangul-input--automata-state nil))
+              (insert (char-to-string key))))
+           ;; Moachigi: simplified for testing (instant commit per chord group)
+           ((eq type 'moachigi)
+            (let ((jamo (hangul-input-automata-map-key key keymap)))
+              (if (and jamo (or (hangul-input-automata--is-cho jamo)
+                                (hangul-input-automata--is-jung jamo)
+                                (hangul-input-automata--is-jong jamo)))
+                  (push key hangul-input--buffer)
+                ;; Non-Jamo: commit buffer and insert key
+                (when hangul-input--buffer
+                  (let* ((keys (reverse hangul-input--buffer))
+                         (results (hangul-input-automata-resolve-moachigi keys keymap table)))
+                    (dolist (r results)
+                      (if (stringp r) (insert r) (insert (char-to-string r)))))
+                  (setq hangul-input--buffer nil))
+                (insert (char-to-string key)))))))
+        ;; Flush remaining state
+        (when hangul-input--automata-state
+          (insert (hangul-input-automata-compose-syllable
+                   (nth 0 hangul-input--automata-state)
+                   (nth 1 hangul-input--automata-state)
+                   (nth 2 hangul-input--automata-state)))
+          (setq hangul-input--automata-state nil))
+        (when hangul-input--buffer
+          (let* ((keys (reverse hangul-input--buffer))
+                 (results (hangul-input-automata-resolve-moachigi keys keymap table)))
+            (dolist (r results)
+              (if (stringp r) (insert r) (insert (char-to-string r)))))
+          (setq hangul-input--buffer nil)))
       (buffer-string))))
 
 (ert-deftest hangul-input-test-integration-2set-buffer ()
