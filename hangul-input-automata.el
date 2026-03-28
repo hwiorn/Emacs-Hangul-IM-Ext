@@ -31,6 +31,23 @@
 (defun hangul-input-automata--cho-to-jong (cho)
   (cdr (assoc cho hangul-input-automata--cho-to-jong-map)))
 
+(defconst hangul-input-automata--compound-jong-split-map
+  '((#x11A9 . (#x11A8 . #x1100))  ; ㄲ → ㄱ + ㄱ
+    (#x11AA . (#x11A8 . #x1109))  ; ㄳ → ㄱ + ㅅ
+    (#x11AC . (#x11AB . #x110C))  ; ㄵ → ㄴ + ㅈ
+    (#x11AD . (#x11AB . #x1112))  ; ㄶ → ㄴ + ㅎ
+    (#x11B0 . (#x11AF . #x1100))  ; ㄺ → ㄹ + ㄱ
+    (#x11B1 . (#x11AF . #x1106))  ; ㄻ → ㄹ + ㅁ
+    (#x11B2 . (#x11AF . #x1107))  ; ㄼ → ㄹ + ㅂ
+    (#x11B3 . (#x11AF . #x1109))  ; ㄽ → ㄹ + ㅅ
+    (#x11B4 . (#x11AF . #x1110))  ; ㄾ → ㄹ + ㅌ
+    (#x11B5 . (#x11AF . #x1111))  ; ㄿ → ㄹ + ㅍ
+    (#x11B6 . (#x11AF . #x1112))  ; ㅀ → ㄹ + ㅎ
+    (#x11B9 . (#x11B8 . #x1109))  ; ㅄ → ㅂ + ㅅ
+    (#x11BB . (#x11BA . #x1109))  ; ㅆ → ㅅ + ㅅ
+    )
+  "Map of compound Jong to (remaining-jong . new-cho) for splitting.")
+
 ;;; Composition
 
 (defvar hangul-input-automata-nfd-mode nil
@@ -137,30 +154,27 @@ Returns (NEW-STATE . COMMITTED-STRING)."
      ;; 2. Input is Vowel
      ((hangul-input-automata--is-jung char)
       (cond
-       ;; Case 2.1: Have Jong -> Split Jong if possible, or move Jong to next Cho
+       ;; Case 2.1: Have Jong -> Move single Jong or split compound Jong to next syllable
        (jong
-        ;; Check if Jong is a combination? (Not implemented in simple table, need reverse lookup)
-        ;; Simplified: Commit current, start new with char as Jung.
-        ;; BUT: if Jong is single, it might move to next syllable as Cho!
-        ;; E.g. 각 + ㅏ -> 가 + 가.
-        ;; I need jong-to-cho mapping.
-        ;; And split double jong: 닭 + ㅏ -> 달 + 가.
-        ;; This requires a decomposition table.
-        ;; For now, simplified: Commit current, start new.
-        ;; Implementing "Jong moves to Cho":
-        (let ((jong-cho (if (eq layout-type '2set) 
-                            (car (rassoc jong hangul-input-automata--cho-to-jong-map)) ; Reverse lookup
-                          nil))) ; 3-set doesn't move? 3-set vowels are distinct.
-          ;; Actually 3-set vowels are typed separately.
-          ;; If 2-set:
-          (if (and (eq layout-type '2set) jong-cho)
-              (progn
-                (setq commit (hangul-input-automata-compose-syllable cho jung nil))
-                (setq new-state (list jong-cho char nil)))
-            ;; If double consonant, we need to split.
-            ;; (Not implemented yet, just commit)
+        (let ((jong-cho (if (eq layout-type '2set)
+                            (car (rassoc jong hangul-input-automata--cho-to-jong-map))
+                          nil))
+              (split (assoc jong hangul-input-automata--compound-jong-split-map)))
+          (cond
+           ;; Single Jong moves to next Cho (2-set only): 각+ㅏ → 가+가
+           ((and (eq layout-type '2set) jong-cho)
+            (setq commit (hangul-input-automata-compose-syllable cho jung nil))
+            (setq new-state (list jong-cho char nil)))
+           ;; Compound Jong splits (2-set only): 닭+ㅏ → 달+가
+           ((and (eq layout-type '2set) split)
+            (let ((remaining-jong (car (cdr split)))
+                  (new-cho (cdr (cdr split))))
+              (setq commit (hangul-input-automata-compose-syllable cho jung remaining-jong))
+              (setq new-state (list new-cho char nil))))
+           ;; Cannot split (3-set or unknown compound): commit whole syllable
+           (t
             (setq commit (hangul-input-automata-compose-syllable cho jung jong))
-            (setq new-state (list nil char nil)))))
+            (setq new-state (list nil char nil))))))
 
        ;; Case 2.2: Have Jung -> Try combining Jung
        (jung

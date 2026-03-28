@@ -74,40 +74,51 @@
     (error "Unknown layout: %s" name)))
 
 (defun hangul-input--get-layout-info ()
-  (cdr (assoc hangul-input-current-layout-name hangul-input-layouts)))
+  "Return resolved layout info plist for current layout.
+Symbols for :keymap and :combination-table are resolved to their values."
+  (let ((info (cdr (assoc hangul-input-current-layout-name hangul-input-layouts))))
+    (when info
+      (let ((km-sym (plist-get info :keymap))
+            (ct-sym (plist-get info :combination-table)))
+        (when (and km-sym ct-sym)
+          (list :keymap (symbol-value km-sym)
+                :type (plist-get info :type)
+                :combination-table (symbol-value ct-sym)
+                :description (plist-get info :description)))))))
 
 (defun hangul-input--update-overlay ()
   "Update the Quail overlay."
-  (let ((info (hangul-input--get-layout-info)))
-    (cond
-     ((eq (plist-get info :type) 'moachigi)
-      (if hangul-input--buffer
-          (let* ((keys (reverse hangul-input--buffer))
-                 (keymap (plist-get info :keymap))
-                 (jamos (mapcar (lambda (k) (hangul-input-automata-map-key k keymap)) keys))
-                 (display-str (apply #'string (delq nil jamos))))
-            (quail-show-guidance)
-            (quail-delete-overlays)
-            (quail-show-current-str)
-            (move-overlay quail-overlay (point) (point))
-            (overlay-put quail-overlay 'before-string 
-                         (propertize (if (string= display-str "") (apply #'string keys) display-str)
-                                     'face 'underline)))
-        (quail-delete-overlays)))
-     
-     ((or (eq (plist-get info :type) '2set) (eq (plist-get info :type) '3set))
-      (if hangul-input--automata-state
-          (let ((cho (nth 0 hangul-input--automata-state))
-                (jung (nth 1 hangul-input--automata-state))
-                (jong (nth 2 hangul-input--automata-state)))
-            (quail-show-guidance)
-            (quail-delete-overlays)
-            (quail-show-current-str)
-            (move-overlay quail-overlay (point) (point))
-            (overlay-put quail-overlay 'before-string 
-                         (propertize (hangul-input-automata-compose-syllable cho jung jong)
-                                     'face 'underline)))
-        (quail-delete-overlays))))))
+  (when (and (boundp 'quail-overlay) quail-overlay (overlayp quail-overlay))
+    (let ((info (hangul-input--get-layout-info)))
+      (cond
+       ((eq (plist-get info :type) 'moachigi)
+        (if hangul-input--buffer
+            (let* ((keys (reverse hangul-input--buffer))
+                   (keymap (plist-get info :keymap))
+                   (jamos (mapcar (lambda (k) (hangul-input-automata-map-key k keymap)) keys))
+                   (display-str (apply #'string (delq nil jamos))))
+              (quail-show-guidance)
+              (quail-delete-overlays)
+              (when (fboundp 'quail-show-current-str) (quail-show-current-str))
+              (move-overlay quail-overlay (point) (point))
+              (overlay-put quail-overlay 'before-string
+                           (propertize (if (string= display-str "") (apply #'string keys) display-str)
+                                       'face 'underline)))
+          (quail-delete-overlays)))
+
+       ((or (eq (plist-get info :type) '2set) (eq (plist-get info :type) '3set))
+        (if hangul-input--automata-state
+            (let ((cho (nth 0 hangul-input--automata-state))
+                  (jung (nth 1 hangul-input--automata-state))
+                  (jong (nth 2 hangul-input--automata-state)))
+              (quail-show-guidance)
+              (quail-delete-overlays)
+              (when (fboundp 'quail-show-current-str) (quail-show-current-str))
+              (move-overlay quail-overlay (point) (point))
+              (overlay-put quail-overlay 'before-string
+                           (propertize (hangul-input-automata-compose-syllable cho jung jong)
+                                       'face 'underline)))
+          (quail-delete-overlays)))))))
 
 (defun hangul-input--commit-moachigi ()
   "Commit the current moachigi buffer."
@@ -153,7 +164,7 @@
          ;; Moachigi Logic
          ((eq type 'moachigi)
           (cond
-           ((= key 127) ; Backspace
+           ((memq key '(127 8)) ; Backspace
             (if hangul-input--buffer
                 (progn
                   (pop hangul-input--buffer)
@@ -177,7 +188,7 @@
          ;; Sequential Logic
          ((or (eq type '2set) (eq type '3set))
           (cond
-           ((= key 127) ; Backspace
+           ((memq key '(127 8)) ; Backspace
             (if hangul-input--automata-state
                 (progn
                   ;; Simplified backspace: just clear state (or implement undo)
@@ -189,7 +200,9 @@
             (let* ((keymap (plist-get info :keymap))
                    (table (plist-get info :combination-table))
                    (jamo (hangul-input-automata-map-key key keymap)))
-              (if jamo
+              (if (and jamo (or (hangul-input-automata--is-cho jamo)
+                                (hangul-input-automata--is-jung jamo)
+                                (hangul-input-automata--is-jong jamo)))
                   (let ((res (hangul-input-automata-step hangul-input--automata-state jamo type table)))
                     (when (cdr res) (insert (cdr res)))
                     (setq hangul-input--automata-state (car res))

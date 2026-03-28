@@ -1,11 +1,36 @@
-#!/bin/bash
-# Run Emacs with the current package loaded in a clean environment
+#!/usr/bin/env bash
+# Run vanilla Emacs for hangul-input testing/development.
+# Usage:
+#   ./scripts/run_vanilla.sh              # interactive Emacs with server
+#   ./scripts/run_vanilla.sh --batch      # run ERT tests in batch mode
+#
+# No external dependencies required — only built-in quail is used.
 
-# Get the absolute path of the project root
-PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 
-# Run Emacs
-# -Q: No init file
-# -L "$PROJECT_ROOT": Add project root to load path
-# -l hangul-input: Load the main file
-exec emacs -Q -L "$PROJECT_ROOT" -l hangul-input --eval "(toggle-debug-on-error)"
+BOOTSTRAP='(progn
+  ;; Suppress native-comp warnings in dev environment
+  (setq native-comp-async-report-warnings-errors nil)
+  (setq native-comp-jit-compilation nil)
+
+  ;; Add project to load-path
+  (add-to-list (quote load-path) "'"$PROJECT_DIR"'")
+)'
+
+if [ "$1" = "--batch" ]; then
+  emacs -Q --batch \
+    --eval "$BOOTSTRAP" \
+    -l ert \
+    -l hangul-input-test \
+    -f ert-run-tests-batch-and-exit
+else
+  emacs -Q \
+    --eval "$BOOTSTRAP" \
+    --eval "(progn
+              (require 'server)
+              (unless (server-running-p)
+                (server-start))
+              (require 'hangul-input)
+              (message \"hangul-input loaded. Use C-\\\\ to activate korean-hangul-input.\"))"
+fi
