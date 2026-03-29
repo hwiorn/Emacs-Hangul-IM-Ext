@@ -228,8 +228,6 @@ Returns nil to continue the input loop, or throws `hangul-input-exit'."
 This is set as `input-method-function' when the input method is active."
   (let ((info (hangul-input--get-layout-info)))
     (if (or buffer-read-only
-            overriding-terminal-local-map
-            overriding-local-map
             (null info)
             (not (hangul-input--is-hangul-key-p key info)))
         ;; Non-hangul key: pass through immediately
