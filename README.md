@@ -16,8 +16,7 @@ terminal Emacs (-nw), evil-mode, isearch, and terminal emulators
 - Evil-mode integration: composition in insert/replace states, passthrough in normal/visual
 - Hangul search via evil `/` `?` and C-s isearch
 - Terminal emulator support (term, ansi-term, vterm, eat) via char-mode override
-- NFD mode: output Jamo sequences instead of composed syllables (첫가끝)
-- Unpacked mode: insert individual Jamo without composition (풀어쓰기)
+- Unpacked mode: insert individual Jamo without composition (풀어쓰기, simplified)
 - Uses `register-input-method` + `input-method-function` (same architecture as built-in `hangul.el`)
 
 ## Installation
@@ -64,7 +63,6 @@ Type to filter by layout name or description.  The default layout is `2-KSX5002`
 
 | Command                                 | Description                               |
 |-----------------------------------------|-------------------------------------------|
-| `M-x hangul-input-toggle-nfd-mode`      | Toggle NFD (첫가끝 / Jamo sequence) mode  |
 | `M-x hangul-input-toggle-unpacked-mode` | Toggle unpacked (풀어쓰기) mode           |
 
 **Terminal emulators:**
@@ -77,9 +75,6 @@ The layout follows `hangul-input-current-layout-name`.
 ```elisp
 ;; Chording delay in seconds (Moachigi layouts only, default 0.08)
 (setq hangul-input-chording-delay 0.08)
-
-;; Start with NFD mode enabled
-(setq hangul-input-nfd-mode t)
 
 ;; Start with unpacked (Pul-eo-sseu-gi) mode enabled
 (setq hangul-input-unpacked-mode t)
@@ -227,6 +222,15 @@ python3 extract_layouts.py > hangul-input-data.el
 This requires Node.js.  `scripts/dump_tables.js` evaluates the JS files inside
 `Online-HanGeul-IME/` and resolves all `.slice()`, `.concat()`, and `.unshift()`
 calls in the combination table definitions before Python converts them to Elisp.
+
+## Known Limitations
+
+- **Old Hangul (`-y` layouts)**: These layouts are registered and keys are mapped, but full Old Hangul composition is not supported.
+- **Galmadeuli (갈마들이)**: Sin3 and some 3-set layouts include galmadeuli entries in their combination tables, but context-sensitive key remapping is not implemented, so galmadeuli input may not work as expected.
+- **Abbreviation tables**: Not supported.
+- **Sign extension layouts**: Not supported.
+- **Typewriter layouts** (`3t-*`, `4t-*`): These use standard combining logic and may produce incorrect results for typewriter-specific key sequences.
+- **Unpacked mode (풀어쓰기)**: Simplified implementation — only direct Jamo insertion is supported.  The 6 sub-options from the original Online-HanGeul-IME are not implemented.
 
 ## Acknowledgements
 

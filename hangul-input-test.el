@@ -84,14 +84,6 @@ Returns plist (:cho (key . jamo) :jung (key . jamo) :jong (key . jamo))."
   (should (string= (hangul-input-automata-compose-syllable #x1112 #x1161 #x11AB) "한"))
   (should (string= (hangul-input-automata-compose-syllable #x1100 #x1173 #x11AF) "글")))
 
-(ert-deftest hangul-input-test-compose-syllable-nfd ()
-  "Test NFD mode composition."
-  (let ((hangul-input-automata-nfd-mode t))
-    (let ((result (hangul-input-automata-compose-syllable #x1100 #x1161)))
-      (should (= (length result) 2))
-      (should (= (aref result 0) #x1100))
-      (should (= (aref result 1) #x1161)))))
-
 (ert-deftest hangul-input-test-compose-syllable-partial ()
   "Test partial syllable composition (cho only, jung only)."
   (should (string= (hangul-input-automata-compose-syllable #x1100 nil) "ᄀ"))

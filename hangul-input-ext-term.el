@@ -101,9 +101,12 @@
   "Handle backspace in terminal hangul input."
   (interactive)
   (if hangul-input--automata-state
-      (progn
-        (setq hangul-input--automata-state nil)
-        (message "한:"))
+      (let ((new-state (hangul-input-automata-backspace hangul-input--automata-state)))
+        (setq hangul-input--automata-state new-state)
+        (if new-state
+            (message "한: %s" (hangul-input-automata-compose-syllable
+                               (nth 0 new-state) (nth 1 new-state) (nth 2 new-state)))
+          (message nil)))
     (hangul-input-term-send-raw)))
 
 (defun hangul-input-term-commit-and-send ()

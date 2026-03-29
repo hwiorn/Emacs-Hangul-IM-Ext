@@ -33,7 +33,7 @@
   :group 'hangul-input)
 
 (defcustom hangul-input-unpacked-mode nil
-  "If non-nil, insert Jamos directly without composition (Pul-eo-sseu-gi)."
+  "If non-nil, insert Jamos directly without composition (simplified Pul-eo-sseu-gi)."
   :type 'boolean
   :group 'hangul-input)
 
@@ -150,9 +150,13 @@ Returns nil to continue the input loop, or throws `hangul-input-exit'."
 (defun hangul-input--process-seq-backspace ()
   "Handle backspace in sequential mode."
   (if hangul-input--automata-state
-      (progn
-        (setq hangul-input--automata-state nil)
-        (hangul-input--insert-composing nil nil))
+      (let ((new-state (hangul-input-automata-backspace hangul-input--automata-state)))
+        (setq hangul-input--automata-state new-state)
+        (hangul-input--insert-composing
+         nil
+         (when new-state
+           (hangul-input-automata-compose-syllable
+            (nth 0 new-state) (nth 1 new-state) (nth 2 new-state)))))
     ;; No composing state: pass backspace through
     (throw 'hangul-input-exit nil)))
 
@@ -284,8 +288,7 @@ This is set as `input-method-function' when the input method is active."
   (when (eq (selected-window) (minibuffer-window))
     (add-hook 'minibuffer-exit-hook 'quail-exit-from-minibuffer))
   (setq hangul-input--buffer nil
-        hangul-input--automata-state nil
-        hangul-input-automata-nfd-mode hangul-input-nfd-mode)
+        hangul-input--automata-state nil)
   (make-local-variable 'input-method-function)
   (setq input-method-function #'hangul-input-translate)
   (setq default-input-method "korean-hangul-input"))

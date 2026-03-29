@@ -15,8 +15,7 @@
 - evil-mode 통합: 삽입/교체 상태에서 조합, 일반/비주얼 상태에서 통과
 - evil `/` `?` 검색 및 C-s isearch에서 한글 입력 가능
 - 터미널 에뮬레이터 문자 모드 지원 (term, ansi-term, vterm, eat)
-- NFD 모드: 조합형 음절 대신 자모 시퀀스 출력 (첫가끝 코드)
-- 풀어쓰기 모드: 자모를 조합하지 않고 개별 삽입
+- 풀어쓰기 모드: 자모를 조합하지 않고 개별 삽입 (간소화 버전)
 - `register-input-method` + `input-method-function` 방식 사용 (내장 `hangul.el`과 동일 구조)
 
 ## 설치
@@ -63,7 +62,6 @@ M-x hangul-input-set-layout
 
 | 명령                                    | 설명                                   |
 |-----------------------------------------|----------------------------------------|
-| `M-x hangul-input-toggle-nfd-mode`      | NFD 모드 전환 (첫가끝 / 자모 시퀀스)   |
 | `M-x hangul-input-toggle-unpacked-mode` | 풀어쓰기 모드 전환                     |
 
 **터미널 에뮬레이터:**
@@ -76,9 +74,6 @@ term/ansi-term/vterm/eat 버퍼에서 `C-\`를 누르면 문자 모드의 한글
 ```elisp
 ;; 모아치기 딜레이 (초 단위, 기본값 0.08)
 (setq hangul-input-chording-delay 0.08)
-
-;; 시작부터 NFD 모드 활성화
-(setq hangul-input-nfd-mode t)
 
 ;; 시작부터 풀어쓰기 모드 활성화
 (setq hangul-input-unpacked-mode t)
@@ -226,6 +221,15 @@ python3 extract_layouts.py > hangul-input-data.el
 Node.js가 필요합니다.  `scripts/dump_tables.js`가 `Online-HanGeul-IME/`
 디렉터리 안의 JS 파일을 평가하여 조합표 정의의 `.slice()`, `.concat()`,
 `.unshift()` 호출을 모두 해석한 뒤, Python이 이를 Elisp으로 변환합니다.
+
+## 알려진 제한사항
+
+- **옛한글 (`-y` 배열)**: 자판은 등록되어 있으나 옛한글 조합이 완전히 지원되지 않습니다.
+- **갈마들이**: 신세벌식 등 일부 세벌식 배열의 조합표에 갈마들이 항목이 포함되어 있지만, 문맥 기반 키 재지정이 구현되지 않아 갈마들이 입력이 정상적으로 동작하지 않을 수 있습니다.
+- **약어 테이블**: 지원하지 않습니다.
+- **부호 확장 배열**: 지원하지 않습니다.
+- **타자기 배열** (`3t-*`, `4t-*`): 표준 조합 로직을 사용하므로 타자기 고유 키 시퀀스에서 잘못된 결과가 나올 수 있습니다.
+- **풀어쓰기 모드**: 간소화된 구현으로, 자모 직접 삽입만 지원합니다.  원본 Online-HanGeul-IME의 6가지 세부 옵션은 구현되어 있지 않습니다.
 
 ## 감사의 말
 

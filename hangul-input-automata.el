@@ -50,30 +50,21 @@
 
 ;;; Composition
 
-(defvar hangul-input-automata-nfd-mode nil
-  "If non-nil, compose syllables as NFD (Jamo sequence) instead of NFC.")
-
 (defun hangul-input-automata-compose-syllable (cho jung &optional jong)
   "Compose Jamo into a Hangul syllable."
-  (if hangul-input-automata-nfd-mode
-      ;; NFD Mode: Return sequence of Jamos
-      (concat (if cho (char-to-string cho) "")
-              (if jung (char-to-string jung) "")
-              (if jong (char-to-string jong) ""))
-    ;; NFC Mode: Compose to Syllable
-    (if (and cho jung)
-        (let* ((cho-idx (- cho #x1100))
-               (jung-idx (- jung #x1161))
-               (jong-idx (if jong (- jong #x11A7) 0))
-               (code (+ #xAC00
-                        (* cho-idx 588)
-                        (* jung-idx 28)
-                        jong-idx)))
-          (char-to-string code))
-      ;; Fallback for partials
-      (concat (if cho (char-to-string cho) "")
-              (if jung (char-to-string jung) "")
-              (if jong (char-to-string jong) "")))))
+  (if (and cho jung)
+      (let* ((cho-idx (- cho #x1100))
+             (jung-idx (- jung #x1161))
+             (jong-idx (if jong (- jong #x11A7) 0))
+             (code (+ #xAC00
+                      (* cho-idx 588)
+                      (* jung-idx 28)
+                      jong-idx)))
+        (char-to-string code))
+    ;; Fallback for partials
+    (concat (if cho (char-to-string cho) "")
+            (if jung (char-to-string jung) "")
+            (if jong (char-to-string jong) ""))))
 
 (defun hangul-input-automata-combine (a b table)
   "Try to combine A and B using TABLE. Returns combined char or nil."
@@ -196,5 +187,17 @@ Returns (NEW-STATE . COMMITTED-STRING)."
       (setq new-state state)))
 
     (cons new-state commit)))
+
+(defun hangul-input-automata-backspace (state)
+  "Apply one backspace step to STATE (CHO JUNG JONG).
+Returns the new state, or nil if the state is fully cleared."
+  (let ((cho (nth 0 state))
+        (jung (nth 1 state))
+        (jong (nth 2 state)))
+    (cond
+     (jong (list cho jung nil))
+     (jung (list cho nil nil))
+     (cho  nil)
+     (t    nil))))
 
 (provide 'hangul-input-automata)
