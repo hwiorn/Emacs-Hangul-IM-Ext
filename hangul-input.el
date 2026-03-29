@@ -230,7 +230,9 @@ This is set as `input-method-function' when the input method is active."
     (if (or buffer-read-only
             (null info)
             ;; In evil-mode, bypass in normal/visual/operator states
+            ;; BUT allow in minibuffer (for / search, M-x, etc.)
             (and (bound-and-true-p evil-mode)
+                 (not (minibufferp))
                  (memq (bound-and-true-p evil-state) '(normal visual operator motion)))
             (not (hangul-input--is-hangul-key-p key info)))
         ;; Non-hangul key: pass through immediately
