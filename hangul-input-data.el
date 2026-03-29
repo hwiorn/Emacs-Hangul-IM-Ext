@@ -1,6 +1,6 @@
 ;;; hangul-input-data.el --- Data tables for Hangul Input -*- lexical-binding: t; -*-
 
-;; Copyright (C) 2026  OpenCode
+;; Copyright (C) 2026  Tim Lee <hwiorn@gmail.com>
 
 ;;; Commentary:
 ;; Auto-generated from Online-HanGeul-IME source.

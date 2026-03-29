@@ -1,5 +1,9 @@
 ;;; hangul-input-ext-term.el --- Terminal emulator support for hangul-input -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026  Tim Lee <hwiorn@gmail.com>
+
+;; Author: Tim Lee <hwiorn@gmail.com>
+
 ;;; Commentary:
 
 ;; Terminal char-modes (term, ansi-term, vterm, eat) bypass

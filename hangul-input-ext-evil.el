@@ -1,5 +1,9 @@
 ;;; hangul-input-ext-evil.el --- Evil-mode integration for hangul-input -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026  Tim Lee <hwiorn@gmail.com>
+
+;; Author: Tim Lee <hwiorn@gmail.com>
+
 ;;; Commentary:
 
 ;; Evil-mode resets `input-method-function' on every state change.

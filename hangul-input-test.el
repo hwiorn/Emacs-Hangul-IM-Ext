@@ -1,5 +1,7 @@
 ;;; hangul-input-test.el --- Tests for hangul-input -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026  Tim Lee <hwiorn@gmail.com>
+
 (require 'ert)
 (require 'hangul-input-automata)
 (require 'hangul-input-data)

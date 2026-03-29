@@ -1,8 +1,8 @@
 ;;; hangul-input.el --- Hangul Input Method based on Online-HanGeul-IME -*- lexical-binding: t; -*-
 
-;; Copyright (C) 2026  OpenCode
+;; Copyright (C) 2026  Tim Lee <hwiorn@gmail.com>
 
-;; Author: Sisyphus
+;; Author: Tim Lee <hwiorn@gmail.com>
 ;; Keywords: i18n, hangul, input method
 
 ;;; Commentary:
@@ -34,11 +34,6 @@
 
 (defcustom hangul-input-unpacked-mode nil
   "If non-nil, insert Jamos directly without composition (Pul-eo-sseu-gi)."
-  :type 'boolean
-  :group 'hangul-input)
-
-(defcustom hangul-input-nfd-mode nil
-  "If non-nil, compose syllables as NFD (Jamo sequence) instead of NFC (Cheot-Ga-Kkeut)."
   :type 'boolean
   :group 'hangul-input)
 
@@ -95,13 +90,6 @@ Optional extensions:
   (interactive)
   (setq hangul-input-unpacked-mode (not hangul-input-unpacked-mode))
   (message "Hangul Unpacked Mode: %s" (if hangul-input-unpacked-mode "ON" "OFF")))
-
-(defun hangul-input-toggle-nfd-mode ()
-  "Toggle NFD mode (Cheot-Ga-Kkeut)."
-  (interactive)
-  (setq hangul-input-nfd-mode (not hangul-input-nfd-mode))
-  (setq hangul-input-automata-nfd-mode hangul-input-nfd-mode)
-  (message "Hangul NFD Mode: %s" (if hangul-input-nfd-mode "ON" "OFF")))
 
 ;;; Overlay management (composing character display)
 
