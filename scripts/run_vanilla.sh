@@ -44,7 +44,11 @@ elif [ "$1" = "--evil" ]; then
               (require 'evil)
               (evil-mode 1)
 
-              (require 'hangul-input)
+              ;; Load hangul-input + extensions
+              (load-file (expand-file-name \"hangul-input.el\" \"$PROJECT_DIR\"))
+              (load-file (expand-file-name \"hangul-input-ext-evil.el\" \"$PROJECT_DIR\"))
+              (load-file (expand-file-name \"hangul-input-ext-term.el\" \"$PROJECT_DIR\"))
+              (setq default-input-method \"korean-hangul-input\")
               (message \"hangul-input + evil loaded. C-\\\\ to activate hangul. / to search.\"))"
 else
   emacs -Q \
