@@ -229,11 +229,12 @@ This is set as `input-method-function' when the input method is active."
   (let ((info (hangul-input--get-layout-info)))
     (if (or buffer-read-only
             (null info)
-            ;; In evil-mode, bypass in normal/visual/operator states
-            ;; BUT allow in minibuffer (for / search, M-x, etc.)
-            (and (bound-and-true-p evil-mode)
+            ;; In evil-mode, ONLY compose in insert/replace/emacs states
+            ;; (and in minibuffer/isearch regardless of state)
+            (and (bound-and-true-p evil-local-mode)
                  (not (minibufferp))
-                 (memq (bound-and-true-p evil-state) '(normal visual operator motion)))
+                 (not (bound-and-true-p isearch-mode))
+                 (not (memq (bound-and-true-p evil-state) '(insert replace emacs))))
             (not (hangul-input--is-hangul-key-p key info)))
         ;; Non-hangul key: pass through immediately
         (list key)
@@ -280,6 +281,17 @@ This is set as `input-method-function' when the input method is active."
 
 ;;; Activation/Deactivation
 
+(defun hangul-input--ensure-im (&rest _args)
+  "Ensure input-method-function is set in current buffer.
+Evil-mode resets input-method-function on state changes; this restores it.
+Accepts &rest ARGS so it can be used as :after advice on evil-change-state."
+  (when (and (bound-and-true-p default-input-method)
+             (string= default-input-method "korean-hangul-input"))
+    (unless (eq input-method-function #'hangul-input-translate)
+      (setq-local input-method-function #'hangul-input-translate))
+    (unless current-input-method
+      (setq current-input-method "korean-hangul-input"))))
+
 (defun hangul-input-method-activate (name &rest _args)
   "Activate hangul input method NAME."
   (setq deactivate-current-input-method-function #'hangul-input-method-deactivate)
@@ -290,11 +302,30 @@ This is set as `input-method-function' when the input method is active."
         hangul-input--automata-state nil
         hangul-input-automata-nfd-mode hangul-input-nfd-mode)
   (make-local-variable 'input-method-function)
-  (setq input-method-function #'hangul-input-translate))
+  (setq input-method-function #'hangul-input-translate)
+  (setq default-input-method "korean-hangul-input")
+  ;; Evil compatibility: evil resets input-method-function on every state change.
+  ;; input-method-function is checked at C level BEFORE pre-command-hook,
+  ;; so we must advise evil's state change function directly.
+  (when (bound-and-true-p evil-mode)
+    (advice-add 'evil-change-state :after #'hangul-input--ensure-im))
+)
+
+(defun hangul-input--ensure-isearch-im ()
+  "Ensure isearch uses our input method function.
+isearch checks both isearch-input-method-function AND current-input-method."
+  (when (and (bound-and-true-p default-input-method)
+             (string= default-input-method "korean-hangul-input"))
+    (setq isearch-input-method-function #'hangul-input-translate)
+    (setq isearch-input-method-local-p t)
+    (unless current-input-method
+      (setq current-input-method "korean-hangul-input"))))
 
 (defun hangul-input-method-deactivate ()
   "Deactivate the hangul input method."
-  (kill-local-variable 'input-method-function))
+  (kill-local-variable 'input-method-function)
+  (advice-remove 'evil-change-state #'hangul-input--ensure-im)
+  (remove-hook 'isearch-mode-hook #'hangul-input--ensure-isearch-im))
 
 (defun hangul-input-method-help ()
   "Show help for the hangul input method."
@@ -455,6 +486,13 @@ Works with term, ansi-term, vterm, and eat."
 (register-input-method
  "korean-hangul-input" "Korean" 'hangul-input-method-activate
  "한" "Hangul Input Method (2-Set, 3-Set, Ahnmatae)")
+
+;; Global hooks (registered at load time, not activation time,
+;; because evil may block activate-input-method).
+;; These are no-ops when default-input-method is not our method.
+(add-hook 'isearch-mode-hook #'hangul-input--ensure-isearch-im)
+(with-eval-after-load 'evil
+  (advice-add 'evil-change-state :after #'hangul-input--ensure-im))
 
 (provide 'hangul-input)
 ;;; hangul-input.el ends here
