@@ -630,5 +630,38 @@ Returns the buffer contents."
             (should-not hangul-input-term-mode)
             (should (eq (key-binding (kbd "C-\\")) #'hangul-input-term-toggle))))))))
 
+(ert-deftest hangul-test-sin3-p2-galmadeuri ()
+  "Test Shinsebeol P2 (Sin3-P2) no-shift vowels and right-hand compound vowels."
+  (let ((hangul-input-current-layout-name "Sin3-P2")
+        (sent '())
+        (test-map (make-sparse-keymap)))
+    (define-key test-map (kbd "C-\\") #'hangul-input-term-toggle)
+    (cl-progv '(vtermrs-mode-map) (list test-map)
+      (cl-letf (((symbol-function 'vtermrs-send-string) (lambda (s) (push s sent)))
+                ((symbol-function 'vtermrs--self-insert) #'ignore)
+                ((symbol-function 'vtermrs-send-space) (lambda () (push " " sent)))
+                ((symbol-function 'vtermrs-send-return) #'ignore))
+        (with-temp-buffer
+          (setq major-mode 'vtermrs-mode)
+          (use-local-map test-map)
+          (hangul-input-term-toggle)
+          ;; Lowercase only!
+          ;; mfskgw -> "한글", kor s -> "권" (right-hand o=ㅊ->ㅜ + r=ㅓ + s=ㄴ),
+          ;; jid -> "의" (right-hand i=ㅁ->ㅡ + d=ㅣ), kvf -> "곺" (left-hand v=ㅗ + f=ㅍ)
+          (dolist (ch (string-to-list "mfskgw"))
+            (let ((last-command-event ch)) (hangul-input-term-process-key)))
+          (let ((last-command-event ?\s)) (hangul-input-term-commit-and-send))
+          (dolist (ch (string-to-list "kors"))
+            (let ((last-command-event ch)) (hangul-input-term-process-key)))
+          (let ((last-command-event ?\s)) (hangul-input-term-commit-and-send))
+          (dolist (ch (string-to-list "jid"))
+            (let ((last-command-event ch)) (hangul-input-term-process-key)))
+          (let ((last-command-event ?\s)) (hangul-input-term-commit-and-send))
+          (dolist (ch (string-to-list "kvf"))
+            (let ((last-command-event ch)) (hangul-input-term-process-key)))
+          (let ((last-command-event 'return)) (hangul-input-term-commit-and-send))
+          (should (equal (apply #'concat (nreverse sent)) "한글 권 의 곺"))
+          (hangul-input-term-toggle))))))
+
 (provide 'hangul-input-test)
 ;;; hangul-input-test.el ends here

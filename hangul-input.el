@@ -46,6 +46,61 @@
 (defvar hangul-input--automata-state nil
   "State for sequential automata (CHO JUNG JONG).")
 
+(defvar-local hangul-input--gyeob-mo nil
+  "Non-nil when current Jungseong came from a Shinsebeol right-hand vowel key.")
+
+(defconst hangul-input--sin3-right-vowel-alist
+  '((#x110F . #x1169)  ; ㅋ -> ㅗ
+    (#x110E . #x116E)  ; ㅊ -> ㅜ
+    (#x1106 . #x1173)  ; ㅁ -> ㅡ
+    (#x1111 . #x119E)) ; ㅍ -> ㆍ
+  "Right-hand Choseong-to-Jungseong mapping for Shinsebeol compound vowels.")
+
+(defun hangul-input--sin3-layout-p ()
+  "Return non-nil if the current layout is a Shinsebeol (Sin3) layout."
+  (and (stringp hangul-input-current-layout-name)
+       (string-prefix-p "Sin3-" hangul-input-current-layout-name)))
+
+(defun hangul-input--resolve-jamo (key info)
+  "Resolve KEY in layout INFO to a Jamo codepoint, applying Shinsebeol Galmadeuri."
+  (let* ((keymap (plist-get info :keymap))
+         (table (plist-get info :combination-table))
+         (jamo (hangul-input-automata-map-key key keymap)))
+    (if (not (and jamo (hangul-input--sin3-layout-p)))
+        jamo
+      (let ((cho (nth 0 hangul-input--automata-state))
+            (jung (nth 1 hangul-input--automata-state))
+            (jong (nth 2 hangul-input--automata-state)))
+        (cond
+         ;; Right-hand Galmadeuri: after Cho (no Jung yet), ㅋ/ㅊ/ㅁ/ㅍ -> ㅗ/ㅜ/ㅡ/ㆍ
+         ((and cho (null jung) (null jong)
+               (assq jamo hangul-input--sin3-right-vowel-alist))
+          (setq hangul-input--gyeob-mo t)
+          (cdr (assq jamo hangul-input--sin3-right-vowel-alist)))
+         ;; Left-hand Galmadeuri: lowercase key whose lo=Jong and upcase=Jung
+         ((and (>= key ?a) (<= key ?z)
+               (hangul-input-automata--is-jong jamo))
+          (let ((upper-jamo (hangul-input-automata-map-key (upcase key) keymap)))
+            (cond
+             ;; After Cho (no Jung yet): use Jung (no-shift vowel)
+             ((and cho (null jung) (null jong)
+                   upper-jamo (hangul-input-automata--is-jung upper-jamo))
+              (setq hangul-input--gyeob-mo nil)
+              upper-jamo)
+             ;; After right-hand compound-vowel trigger: combine if valid compound vowel
+             ((and hangul-input--gyeob-mo cho jung (null jong)
+                   upper-jamo (hangul-input-automata--is-jung upper-jamo)
+                   (hangul-input-automata-combine jung upper-jamo table))
+              (setq hangul-input--gyeob-mo nil)
+              upper-jamo)
+             ;; Otherwise: normal Jongseong
+             (t
+              (setq hangul-input--gyeob-mo nil)
+              jamo))))
+         (t
+          (setq hangul-input--gyeob-mo nil)
+          jamo))))))
+
 (defvar hangul-input--help-text
   "Hangul Input Method (2-Set, 3-Set, Ahnmatae).
 Use C-\\ to toggle.  M-x hangul-input-set-layout to change layout.
@@ -125,10 +180,9 @@ COMMITTED becomes permanent buffer text.  COMPOSING is shown under overlay."
   "Process KEY in sequential (2-set/3-set) mode.
 Returns nil to continue the input loop, or throws `hangul-input-exit'."
   (let* ((info (hangul-input--get-layout-info))
-         (keymap (plist-get info :keymap))
          (table (plist-get info :combination-table))
          (type (plist-get info :type))
-         (jamo (hangul-input-automata-map-key key keymap)))
+         (jamo (hangul-input--resolve-jamo key info)))
     (if (and jamo (or (hangul-input-automata--is-cho jamo)
                       (hangul-input-automata--is-jung jamo)
                       (hangul-input-automata--is-jong jamo)))
@@ -143,7 +197,8 @@ Returns nil to continue the input loop, or throws `hangul-input-exit'."
           (setq hangul-input--automata-state (car res)))
       ;; Not a Jamo: commit and exit
       (hangul-input--insert-composing (hangul-input--composing-string) nil)
-      (setq hangul-input--automata-state nil)
+      (setq hangul-input--automata-state nil
+            hangul-input--gyeob-mo nil)
       (setq unread-command-events (list key))
       (throw 'hangul-input-exit nil))))
 

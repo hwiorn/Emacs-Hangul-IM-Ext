@@ -134,11 +134,10 @@ prefer that backend function."
             (setq hangul-input--automata-state nil)
             (message nil))
           (hangul-input-term-send-raw))
-      ;; Jamo: process through automata
-      (let* ((keymap (plist-get info :keymap))
-             (table (plist-get info :combination-table))
+      ;; Jamo: process through automata (including Shinsebeol Galmadeuri)
+      (let* ((table (plist-get info :combination-table))
              (type (plist-get info :type))
-             (jamo (hangul-input-automata-map-key key keymap))
+             (jamo (hangul-input--resolve-jamo key info))
              (res (hangul-input-automata-step
                    hangul-input--automata-state jamo type table)))
         (when (cdr res)
@@ -165,7 +164,8 @@ prefer that backend function."
   (interactive)
   (when hangul-input--automata-state
     (hangul-input-term-send (hangul-input--composing-string))
-    (setq hangul-input--automata-state nil)
+    (setq hangul-input--automata-state nil
+          hangul-input--gyeob-mo nil)
     (message nil))
   (cond
    ((eq last-command-event ?\s) (hangul-input-term-send-raw :spc-fn))
