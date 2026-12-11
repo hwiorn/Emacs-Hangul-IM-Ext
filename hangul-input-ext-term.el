@@ -36,6 +36,7 @@
 (declare-function eat-self-input "eat" (n &optional e))
 (declare-function eat-send-string-as-yank "eat" (terminal string))
 (declare-function evil-make-intercept-map "evil-core" (map &optional state local))
+(declare-function evil-define-key* "evil-core" (state keymap key def &rest bindings))
 
 (defvar hangul-input--term-backend nil
   "Current terminal backend plist: (:keymap MAP :send-fn FN :raw-fn FN :name STR).")
@@ -53,6 +54,7 @@
     (define-key map (kbd "RET") #'hangul-input-term-commit-and-send)
     (define-key map [return] #'hangul-input-term-commit-and-send)
     (define-key map (kbd "C-\\") #'hangul-input-term-toggle)
+    (define-key map (kbd "S-SPC") #'hangul-input-term-toggle)
     map)
   "Keymap active when `hangul-input-term-mode' is enabled.")
 
@@ -208,18 +210,27 @@ Works with term, ansi-term, vterm, vtermrs, and eat."
   (interactive)
   (hangul-input-term-mode -1))
 
-;;; Auto-bind C-\ in supported terminal keymaps
+;;; Auto-bind C-\ and S-SPC in supported terminal keymaps
+(defun hangul-input--bind-term-toggle (map)
+  "Bind `C-\\' and `S-SPC' to `hangul-input-term-toggle' in MAP."
+  (define-key map (kbd "C-\\") #'hangul-input-term-toggle)
+  (define-key map (kbd "S-SPC") #'hangul-input-term-toggle)
+  (with-eval-after-load 'evil
+    (when (fboundp 'evil-define-key*)
+      (evil-define-key* 'insert map (kbd "C-\\") #'hangul-input-term-toggle)
+      (evil-define-key* 'insert map (kbd "S-SPC") #'hangul-input-term-toggle))))
+
 (with-eval-after-load 'term
-  (define-key term-raw-map (kbd "C-\\") #'hangul-input-term-toggle))
+  (hangul-input--bind-term-toggle term-raw-map))
 (with-eval-after-load 'vterm
   (when (boundp 'vterm-mode-map)
-    (define-key vterm-mode-map (kbd "C-\\") #'hangul-input-term-toggle)))
+    (hangul-input--bind-term-toggle vterm-mode-map)))
 (with-eval-after-load 'vtermrs
   (when (boundp 'vtermrs-mode-map)
-    (define-key vtermrs-mode-map (kbd "C-\\") #'hangul-input-term-toggle)))
+    (hangul-input--bind-term-toggle vtermrs-mode-map)))
 (with-eval-after-load 'eat
   (when (boundp 'eat-semi-char-mode-map)
-    (define-key eat-semi-char-mode-map (kbd "C-\\") #'hangul-input-term-toggle)))
+    (hangul-input--bind-term-toggle eat-semi-char-mode-map)))
 
 (provide 'hangul-input-ext-term)
 ;;; hangul-input-ext-term.el ends here

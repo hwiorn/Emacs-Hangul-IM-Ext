@@ -16,16 +16,18 @@
 
 (require 'hangul-input)
 
+(defvar isearch-input-method-local-p)
+
 (defun hangul-input--ensure-im (&rest _args)
-  "Ensure input-method-function is set in current buffer.
-Evil resets input-method-function on state changes; this restores it.
-Accepts &rest ARGS so it can be used as :after advice."
-  (when (and (bound-and-true-p default-input-method)
-             (string= default-input-method "korean-hangul-input"))
+  "Ensure `input-method-function' stays set in Evil text-input states.
+Evil resets `input-method-function' on state changes; restore it only
+when `current-input-method' is \"korean-hangul-input\" and Evil is in an
+input state (insert/replace/emacs), without overriding other input methods
+such as Dvorak or Evil normal state."
+  (when (and (equal current-input-method "korean-hangul-input")
+             (memq (bound-and-true-p evil-state) '(insert replace emacs)))
     (unless (eq input-method-function #'hangul-input-translate)
-      (setq-local input-method-function #'hangul-input-translate))
-    (unless current-input-method
-      (setq current-input-method "korean-hangul-input"))))
+      (setq-local input-method-function #'hangul-input-translate))))
 
 (defun hangul-input--ensure-isearch-im ()
   "Ensure isearch uses our input method function.
