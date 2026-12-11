@@ -22,6 +22,7 @@
 (defvar vterm-mode-map)
 (defvar vtermrs-mode-map)
 (defvar eat-semi-char-mode-map)
+(defvar hangul-input-term-mode)
 
 (declare-function term-send-raw "term" ())
 (declare-function term-send-raw-string "term" (chars))
@@ -47,20 +48,64 @@
 (defvar-local hangul-input--term-overlay nil
   "Buffer-local overlay displaying Hangul preedit at terminal point.")
 
+(defvar-local hangul-input--term-reanchor-pending nil
+  "Non-nil when a deferred overlay re-anchor timer is already scheduled.")
+
+(defun hangul-input-term--cursor-pos ()
+  "Return the current terminal cursor position for preedit overlay placement."
+  (if (derived-mode-p 'term-mode)
+      (let ((proc (get-buffer-process (current-buffer))))
+        (if (and proc (marker-position (process-mark proc)))
+            (marker-position (process-mark proc))
+          (point)))
+    (point)))
+
 (defun hangul-input-term--update-overlay (composing)
-  "Show COMPOSING preedit as a pure `after-string' overlay at terminal point.
-When COMPOSING is nil or empty, clear the overlay."
+  "Show COMPOSING preedit overlay at terminal cursor without offset or jitter.
+In fixed-grid terminals (`vtermrs-mode', `vterm-mode'), replaces 2 trailing
+spaces in-place via `display' so line width never increases (zero horizontal
+jitter).  In stream terminals, uses a `front-advance' `after-string' overlay
+so async PTY echoes insert before the preedit."
   (if (and composing (> (length composing) 0))
-      (progn
+      (let* ((pos (hangul-input-term--cursor-pos))
+             (styled (propertize composing 'face 'hangul-input-composing-face))
+             (width (string-width composing))
+             (grid-p (derived-mode-p 'vtermrs-mode 'vterm-mode))
+             (use-display (and grid-p
+                               (> width 0)
+                               (<= (+ pos width) (line-end-position))
+                               (string= (buffer-substring-no-properties pos (+ pos width))
+                                        (make-string width ?\s)))))
         (unless (overlayp hangul-input--term-overlay)
-          (setq hangul-input--term-overlay (make-overlay (point) (point)))
+          (setq hangul-input--term-overlay (make-overlay pos pos nil t t))
           (overlay-put hangul-input--term-overlay 'priority 1000))
-        (move-overlay hangul-input--term-overlay (point) (point))
-        (overlay-put hangul-input--term-overlay 'after-string
-                     (propertize composing 'face 'hangul-input-composing-face)))
+        (if use-display
+            (progn
+              (move-overlay hangul-input--term-overlay pos (+ pos width))
+              (overlay-put hangul-input--term-overlay 'after-string nil)
+              (overlay-put hangul-input--term-overlay 'display styled))
+          (move-overlay hangul-input--term-overlay pos pos)
+          (overlay-put hangul-input--term-overlay 'display nil)
+          (overlay-put hangul-input--term-overlay 'after-string styled)))
     (when (overlayp hangul-input--term-overlay)
       (delete-overlay hangul-input--term-overlay)
       (setq hangul-input--term-overlay nil))))
+
+(defun hangul-input-term--after-change (_beg _end _len)
+  "Re-anchor composing overlay after async PTY echo updates the terminal buffer."
+  (when (and hangul-input-term-mode
+             hangul-input--automata-state
+             (not hangul-input--term-reanchor-pending))
+    (let ((buf (current-buffer)))
+      (setq hangul-input--term-reanchor-pending t)
+      (run-at-time 0 nil
+                   (lambda ()
+                     (when (buffer-live-p buf)
+                       (with-current-buffer buf
+                         (setq hangul-input--term-reanchor-pending nil)
+                         (when (and hangul-input-term-mode hangul-input--automata-state)
+                           (hangul-input-term--update-overlay
+                            (hangul-input--composing-string))))))))))
 
 (defvar hangul-input-term-mode-map
   (let ((map (make-sparse-keymap))
@@ -223,8 +268,10 @@ prefer that backend function."
           (error "Not in a supported terminal emulator (term/vterm/vtermrs/eat)"))
         (setq hangul-input--term-backend backend)
         (setq hangul-input--automata-state nil)
+        (add-hook 'after-change-functions #'hangul-input-term--after-change nil t)
         (message "Hangul input ON (%s, layout: %s)"
                  (plist-get backend :name) hangul-input-current-layout-name))
+    (remove-hook 'after-change-functions #'hangul-input-term--after-change t)
     (when hangul-input--automata-state
       (hangul-input-term-send (hangul-input--composing-string))
       (setq hangul-input--automata-state nil

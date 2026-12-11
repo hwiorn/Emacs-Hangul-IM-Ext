@@ -709,5 +709,33 @@ Returns the buffer contents."
             (should (equal (substring-no-properties (overlay-get quail-overlay 'after-string)) "ᄀ")))
         (quail-delete-overlays)))))
 
+(ert-deftest hangul-test-term-overlay-front-advance-and-grid-display ()
+  "Verify terminal preedit overlay does not lag behind async PTY echo or widen grid."
+  ;; 1. Stream terminal (term-mode): front-advance pushes overlay after async echo
+  (with-temp-buffer
+    (setq major-mode 'term-mode)
+    (insert "안녕하")
+    (hangul-input-term--update-overlay "ㅇ")
+    (should (equal (overlay-start hangul-input--term-overlay) (point)))
+    ;; Simulate async PTY echoing "세" at point after overlay was created
+    (insert "세")
+    ;; Overlay must have advanced AFTER "세" (not stuck before "세")
+    (should (= (overlay-start hangul-input--term-overlay) (point)))
+    (should (= (overlay-end hangul-input--term-overlay) (point)))
+    (hangul-input-term--update-overlay nil))
+  ;; 2. Grid terminal (vtermrs-mode): replaces 2 trailing spaces via `display' (0 width delta)
+  (with-temp-buffer
+    (setq major-mode 'vtermrs-mode)
+    (insert "$ 안녕하세          ")
+    (goto-char (+ (point-min) 6))
+    (hangul-input-term--update-overlay "요")
+    (should (= (overlay-start hangul-input--term-overlay) (+ (point-min) 6)))
+    (should (= (overlay-end hangul-input--term-overlay) (+ (point-min) 8)))
+    (should (null (overlay-get hangul-input--term-overlay 'after-string)))
+    (should (equal (substring-no-properties
+                    (overlay-get hangul-input--term-overlay 'display))
+                   "요"))
+    (hangul-input-term--update-overlay nil)))
+
 (provide 'hangul-input-test)
 ;;; hangul-input-test.el ends here
