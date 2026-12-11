@@ -6,10 +6,11 @@
 
 ;;; Commentary:
 
-;; Terminal char-modes (term, ansi-term, vterm, eat) bypass
-;; `input-method-function'.  This extension intercepts printable keys
-;; in each emulator's keymap, composes hangul via the automata, then
-;; sends composed characters to the subprocess.
+;; Terminal char-modes (term, ansi-term, vterm, vtermrs, eat) bypass
+;; `input-method-function'.  This extension activates a buffer-local
+;; minor mode (`hangul-input-term-mode') that intercepts printable keys,
+;; composes Hangul via the automata, and sends committed characters to
+;; the subprocess without mutating shared major-mode keymaps.
 ;;
 ;; Usage: press C-\ in any supported terminal char-mode to toggle.
 
@@ -17,19 +18,64 @@
 
 (require 'hangul-input)
 
-(defvar hangul-input-term-mode nil
-  "Non-nil when hangul input is active in a terminal emulator.")
-(make-variable-buffer-local 'hangul-input-term-mode)
+(defvar term-raw-map)
+(defvar vterm-mode-map)
+(defvar vtermrs-mode-map)
+(defvar eat-semi-char-mode-map)
+
+(declare-function term-send-raw "term" ())
+(declare-function term-send-raw-string "term" (chars))
+(declare-function vterm-send-string "vterm" (string &optional paste-p))
+(declare-function vterm--self-insert "vterm" ())
+(declare-function vterm-send-return "vterm" ())
+(declare-function vtermrs-send-string "vtermrs" (string))
+(declare-function vtermrs--self-insert "vtermrs" ())
+(declare-function vtermrs-send-backspace "vtermrs" ())
+(declare-function vtermrs-send-space "vtermrs" ())
+(declare-function vtermrs-send-return "vtermrs" ())
+(declare-function eat-self-input "eat" (n &optional e))
+(declare-function eat-send-string-as-yank "eat" (terminal string))
+(declare-function evil-make-intercept-map "evil-core" (map &optional state local))
 
 (defvar hangul-input--term-backend nil
   "Current terminal backend plist: (:keymap MAP :send-fn FN :raw-fn FN :name STR).")
 (make-variable-buffer-local 'hangul-input--term-backend)
+
+(defvar hangul-input-term-mode-map
+  (let ((map (make-sparse-keymap))
+        (i 33))
+    (while (< i 127)
+      (define-key map (char-to-string i) #'hangul-input-term-process-key)
+      (setq i (1+ i)))
+    (define-key map (kbd "DEL") #'hangul-input-term-backspace)
+    (define-key map [backspace] #'hangul-input-term-backspace)
+    (define-key map (kbd "SPC") #'hangul-input-term-commit-and-send)
+    (define-key map (kbd "RET") #'hangul-input-term-commit-and-send)
+    (define-key map [return] #'hangul-input-term-commit-and-send)
+    (define-key map (kbd "C-\\") #'hangul-input-term-toggle)
+    map)
+  "Keymap active when `hangul-input-term-mode' is enabled.")
+
+(with-eval-after-load 'evil
+  (when (fboundp 'evil-make-intercept-map)
+    (evil-make-intercept-map hangul-input-term-mode-map 'insert)))
 
 ;;; Backend detection
 
 (defun hangul-input--detect-term-backend ()
   "Detect the current terminal emulator and return a backend plist."
   (cond
+   ;; vtermrs
+   ((and (derived-mode-p 'vtermrs-mode)
+         (fboundp 'vtermrs-send-string)
+         (boundp 'vtermrs-mode-map))
+    (list :keymap vtermrs-mode-map
+          :send-fn #'vtermrs-send-string
+          :raw-fn (if (fboundp 'vtermrs--self-insert) #'vtermrs--self-insert #'vtermrs-send-return)
+          :del-fn (if (fboundp 'vtermrs-send-backspace) #'vtermrs-send-backspace #'vtermrs--self-insert)
+          :spc-fn (if (fboundp 'vtermrs-send-space) #'vtermrs-send-space #'vtermrs--self-insert)
+          :ret-fn (if (fboundp 'vtermrs-send-return) #'vtermrs-send-return #'vtermrs--self-insert)
+          :name "vtermrs"))
    ;; vterm
    ((and (derived-mode-p 'vterm-mode)
          (fboundp 'vterm-send-string)
@@ -63,10 +109,13 @@
   (when (and committed (> (length committed) 0) hangul-input--term-backend)
     (funcall (plist-get hangul-input--term-backend :send-fn) committed)))
 
-(defun hangul-input-term-send-raw ()
-  "Send the current key as raw input via the backend."
+(defun hangul-input-term-send-raw (&optional key-prop)
+  "Send the current key as raw input via the backend.
+When KEY-PROP is non-nil (e.g., `:del-fn', `:spc-fn', `:ret-fn'),
+prefer that backend function."
   (when hangul-input--term-backend
-    (funcall (plist-get hangul-input--term-backend :raw-fn))))
+    (funcall (or (and key-prop (plist-get hangul-input--term-backend key-prop))
+                 (plist-get hangul-input--term-backend :raw-fn)))))
 
 ;;; Key processing
 
@@ -107,7 +156,7 @@
             (message "한: %s" (hangul-input-automata-compose-syllable
                                (nth 0 new-state) (nth 1 new-state) (nth 2 new-state)))
           (message nil)))
-    (hangul-input-term-send-raw)))
+    (hangul-input-term-send-raw :del-fn)))
 
 (defun hangul-input-term-commit-and-send ()
   "Commit current composing state and send the key raw."
@@ -116,65 +165,61 @@
     (hangul-input-term-send (hangul-input--composing-string))
     (setq hangul-input--automata-state nil)
     (message nil))
-  (hangul-input-term-send-raw))
+  (cond
+   ((eq last-command-event ?\s) (hangul-input-term-send-raw :spc-fn))
+   ((memq last-command-event '(return ?\r ?\n)) (hangul-input-term-send-raw :ret-fn))
+   (t (hangul-input-term-send-raw))))
 
-;;; Toggle / Activate / Deactivate
+;;; Minor mode / Toggle / Activate / Deactivate
+
+(define-minor-mode hangul-input-term-mode
+  "Buffer-local minor mode for Hangul input in terminal emulators."
+  :init-value nil
+  :lighter " 한"
+  :keymap hangul-input-term-mode-map
+  (if hangul-input-term-mode
+      (let ((backend (hangul-input--detect-term-backend)))
+        (unless backend
+          (setq hangul-input-term-mode nil)
+          (error "Not in a supported terminal emulator (term/vterm/vtermrs/eat)"))
+        (setq hangul-input--term-backend backend)
+        (setq hangul-input--automata-state nil)
+        (message "Hangul input ON (%s, layout: %s)"
+                 (plist-get backend :name) hangul-input-current-layout-name))
+    (when hangul-input--automata-state
+      (hangul-input-term-send (hangul-input--composing-string))
+      (setq hangul-input--automata-state nil))
+    (setq hangul-input--term-backend nil)
+    (message "Hangul input OFF")))
 
 (defun hangul-input-term-toggle ()
   "Toggle hangul input in terminal char-mode.
-Works with term, ansi-term, vterm, and eat."
+Works with term, ansi-term, vterm, vtermrs, and eat."
   (interactive)
-  (if hangul-input-term-mode
-      (hangul-input-term-deactivate)
-    (hangul-input-term-activate)))
+  (hangul-input-term-mode (if hangul-input-term-mode -1 1)))
 
 (defun hangul-input-term-activate ()
   "Activate hangul input in terminal char-mode."
-  (let ((backend (hangul-input--detect-term-backend)))
-    (unless backend
-      (error "Not in a supported terminal emulator (term/vterm/eat)"))
-    (setq hangul-input--term-backend backend)
-    (setq hangul-input-term-mode t)
-    (setq hangul-input--automata-state nil)
-    (let ((keymap (plist-get backend :keymap)))
-      ;; Bind printable keys
-      (let ((i 33))
-        (while (< i 127)
-          (define-key keymap (char-to-string i) #'hangul-input-term-process-key)
-          (setq i (1+ i))))
-      ;; Bind special keys
-      (define-key keymap (kbd "DEL") #'hangul-input-term-backspace)
-      (define-key keymap (kbd "SPC") #'hangul-input-term-commit-and-send)
-      (define-key keymap (kbd "RET") #'hangul-input-term-commit-and-send)
-      (define-key keymap (kbd "C-\\") #'hangul-input-term-toggle))
-    (message "Hangul input ON (%s, layout: %s)"
-             (plist-get backend :name) hangul-input-current-layout-name)))
+  (interactive)
+  (hangul-input-term-mode 1))
 
 (defun hangul-input-term-deactivate ()
   "Deactivate hangul input in terminal char-mode."
-  (when hangul-input--automata-state
-    (hangul-input-term-send (hangul-input--composing-string))
-    (setq hangul-input--automata-state nil))
-  (when hangul-input--term-backend
-    (let* ((backend hangul-input--term-backend)
-           (keymap (plist-get backend :keymap))
-           (raw-fn (plist-get backend :raw-fn)))
-      ;; Restore all keys to raw
-      (let ((i 33))
-        (while (< i 127)
-          (define-key keymap (char-to-string i) raw-fn)
-          (setq i (1+ i))))
-      (define-key keymap (kbd "DEL") raw-fn)
-      (define-key keymap (kbd "SPC") raw-fn)
-      (define-key keymap (kbd "RET") raw-fn)
-      (define-key keymap (kbd "C-\\") raw-fn)))
-  (setq hangul-input-term-mode nil)
-  (setq hangul-input--term-backend nil)
-  (message "Hangul input OFF"))
+  (interactive)
+  (hangul-input-term-mode -1))
 
-;;; Auto-bind C-\ in term-raw-map
+;;; Auto-bind C-\ in supported terminal keymaps
 (with-eval-after-load 'term
   (define-key term-raw-map (kbd "C-\\") #'hangul-input-term-toggle))
+(with-eval-after-load 'vterm
+  (when (boundp 'vterm-mode-map)
+    (define-key vterm-mode-map (kbd "C-\\") #'hangul-input-term-toggle)))
+(with-eval-after-load 'vtermrs
+  (when (boundp 'vtermrs-mode-map)
+    (define-key vtermrs-mode-map (kbd "C-\\") #'hangul-input-term-toggle)))
+(with-eval-after-load 'eat
+  (when (boundp 'eat-semi-char-mode-map)
+    (define-key eat-semi-char-mode-map (kbd "C-\\") #'hangul-input-term-toggle)))
 
 (provide 'hangul-input-ext-term)
 ;;; hangul-input-ext-term.el ends here

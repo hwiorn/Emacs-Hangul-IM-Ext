@@ -578,5 +578,57 @@ Returns the buffer contents."
                      "2-KSX5002" "dhsmf(3/28) skfTlrk whgek!")
                    "오늘(3/28) 날씨가 좋다!")))
 
+;;; ====================================================================
+;;; Terminal Extension Tests (vtermrs / minor-mode isolation)
+;;; ====================================================================
+
+(require 'hangul-input-ext-term)
+
+(ert-deftest hangul-test-term-vtermrs-compose-and-toggle ()
+  "Test vtermrs backend detection, Hangul composition, backspace, and toggle isolation."
+  (let ((sent '())
+        (raw-events '())
+        (test-map (make-sparse-keymap)))
+    (define-key test-map (kbd "C-\\") #'hangul-input-term-toggle)
+    (cl-progv '(vtermrs-mode-map) (list test-map)
+      (cl-letf (((symbol-function 'vtermrs-send-string)
+                 (lambda (s) (push s sent)))
+                ((symbol-function 'vtermrs--self-insert)
+                 (lambda () (push (list :raw last-command-event) raw-events)))
+                ((symbol-function 'vtermrs-send-backspace)
+                 (lambda () (push :del raw-events)))
+                ((symbol-function 'vtermrs-send-space)
+                 (lambda () (push :spc raw-events)))
+                ((symbol-function 'vtermrs-send-return)
+                 (lambda () (push :ret raw-events))))
+        (with-temp-buffer
+          (setq major-mode 'vtermrs-mode)
+          (use-local-map test-map)
+          (let ((hangul-input-current-layout-name "2-KSX5002"))
+            ;; Activate in this buffer
+            (hangul-input-term-toggle)
+            (should hangul-input-term-mode)
+            (should (equal (plist-get hangul-input--term-backend :name) "vtermrs"))
+            ;; Shared major-mode map must NOT be mutated
+            (should-not (eq (lookup-key test-map "g") #'hangul-input-term-process-key))
+            ;; Active keymap resolves printable & special keys
+            (should (eq (key-binding "g") #'hangul-input-term-process-key))
+            (should (eq (key-binding [backspace]) #'hangul-input-term-backspace))
+            (should (eq (key-binding [return]) #'hangul-input-term-commit-and-send))
+            ;; Type "gksrmf" -> "한글", then SPC, then RET
+            (dolist (ch (string-to-list "gksrmf"))
+              (let ((last-command-event ch))
+                (hangul-input-term-process-key)))
+            (let ((last-command-event ?\s))
+              (hangul-input-term-commit-and-send))
+            (let ((last-command-event 'return))
+              (hangul-input-term-commit-and-send))
+            (should (equal (apply #'concat (nreverse sent)) "한글"))
+            (should (equal (nreverse raw-events) '(:spc :ret)))
+            ;; Deactivate and verify C-\ still toggles back ON
+            (hangul-input-term-toggle)
+            (should-not hangul-input-term-mode)
+            (should (eq (key-binding (kbd "C-\\")) #'hangul-input-term-toggle))))))))
+
 (provide 'hangul-input-test)
 ;;; hangul-input-test.el ends here
