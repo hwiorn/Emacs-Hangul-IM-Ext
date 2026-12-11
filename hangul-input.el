@@ -148,23 +148,22 @@ Optional extensions:
 
 ;;; Overlay management (composing character display)
 
+(defface hangul-input-composing-face
+  '((t :underline t))
+  "Face used for the Hangul composing preedit overlay."
+  :group 'hangul-input)
+
 (defun hangul-input--insert-composing (committed composing)
-  "Replace overlay content with COMMITTED text and new COMPOSING text.
-COMMITTED becomes permanent buffer text.  COMPOSING is shown under overlay."
-  (let ((start (overlay-start quail-overlay))
-        (end (overlay-end quail-overlay)))
-    ;; Delete previous composing character
-    (when (and start end (/= start end))
-      (delete-region start end))
-    ;; Insert committed text (permanent)
-    (when (and committed (> (length committed) 0))
-      (insert committed))
-    ;; Insert new composing text (under overlay)
-    (if (and composing (> (length composing) 0))
-        (let ((comp-start (point)))
-          (insert composing)
-          (move-overlay quail-overlay comp-start (point)))
-      (move-overlay quail-overlay (point) (point)))))
+  "Insert COMMITTED text into buffer and display COMPOSING via overlay preedit.
+COMMITTED becomes permanent buffer text.  COMPOSING is rendered purely as
+an `after-string' overlay at point without mutating buffer contents."
+  (when (and committed (> (length committed) 0))
+    (insert committed))
+  (when (and (boundp 'quail-overlay) (overlayp quail-overlay))
+    (move-overlay quail-overlay (point) (point))
+    (overlay-put quail-overlay 'after-string
+                 (when (and composing (> (length composing) 0))
+                   (propertize composing 'face 'hangul-input-composing-face)))))
 
 (defun hangul-input--composing-string ()
   "Return the current composing string from automata state."

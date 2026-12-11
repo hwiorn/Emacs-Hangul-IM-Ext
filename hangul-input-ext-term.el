@@ -44,6 +44,24 @@
   "Current terminal backend plist: (:keymap MAP :send-fn FN :raw-fn FN :name STR).")
 (make-variable-buffer-local 'hangul-input--term-backend)
 
+(defvar-local hangul-input--term-overlay nil
+  "Buffer-local overlay displaying Hangul preedit at terminal point.")
+
+(defun hangul-input-term--update-overlay (composing)
+  "Show COMPOSING preedit as a pure `after-string' overlay at terminal point.
+When COMPOSING is nil or empty, clear the overlay."
+  (if (and composing (> (length composing) 0))
+      (progn
+        (unless (overlayp hangul-input--term-overlay)
+          (setq hangul-input--term-overlay (make-overlay (point) (point)))
+          (overlay-put hangul-input--term-overlay 'priority 1000))
+        (move-overlay hangul-input--term-overlay (point) (point))
+        (overlay-put hangul-input--term-overlay 'after-string
+                     (propertize composing 'face 'hangul-input-composing-face)))
+    (when (overlayp hangul-input--term-overlay)
+      (delete-overlay hangul-input--term-overlay)
+      (setq hangul-input--term-overlay nil))))
+
 (defvar hangul-input-term-mode-map
   (let ((map (make-sparse-keymap))
         (i 33))
@@ -142,7 +160,9 @@ prefer that backend function."
         (progn
           (when hangul-input--automata-state
             (hangul-input-term-send (hangul-input--composing-string))
-            (setq hangul-input--automata-state nil)
+            (setq hangul-input--automata-state nil
+                  hangul-input--gyeob-mo nil)
+            (hangul-input-term--update-overlay nil)
             (message nil))
           (hangul-input-term-send-raw))
       ;; Jamo: process through automata (including Shinsebeol Galmadeuri)
@@ -154,9 +174,11 @@ prefer that backend function."
         (when (cdr res)
           (hangul-input-term-send (cdr res)))
         (setq hangul-input--automata-state (car res))
-        (if hangul-input--automata-state
-            (message "한: %s" (or (hangul-input--composing-string) ""))
-          (message nil))))))
+        (let ((comp (hangul-input--composing-string)))
+          (hangul-input-term--update-overlay comp)
+          (if comp
+              (message "한: %s" comp)
+            (message nil)))))))
 
 (defun hangul-input-term-backspace ()
   "Handle backspace in terminal hangul input."
@@ -164,10 +186,13 @@ prefer that backend function."
   (if hangul-input--automata-state
       (let ((new-state (hangul-input-automata-backspace hangul-input--automata-state)))
         (setq hangul-input--automata-state new-state)
-        (if new-state
-            (message "한: %s" (hangul-input-automata-compose-syllable
-                               (nth 0 new-state) (nth 1 new-state) (nth 2 new-state)))
-          (message nil)))
+        (let ((comp (when new-state
+                      (hangul-input-automata-compose-syllable
+                       (nth 0 new-state) (nth 1 new-state) (nth 2 new-state)))))
+          (hangul-input-term--update-overlay comp)
+          (if comp
+              (message "한: %s" comp)
+            (message nil))))
     (hangul-input-term-send-raw :del-fn)))
 
 (defun hangul-input-term-commit-and-send ()
@@ -177,6 +202,7 @@ prefer that backend function."
     (hangul-input-term-send (hangul-input--composing-string))
     (setq hangul-input--automata-state nil
           hangul-input--gyeob-mo nil)
+    (hangul-input-term--update-overlay nil)
     (message nil))
   (cond
    ((eq last-command-event ?\s) (hangul-input-term-send-raw :spc-fn))
@@ -201,7 +227,9 @@ prefer that backend function."
                  (plist-get backend :name) hangul-input-current-layout-name))
     (when hangul-input--automata-state
       (hangul-input-term-send (hangul-input--composing-string))
-      (setq hangul-input--automata-state nil))
+      (setq hangul-input--automata-state nil
+            hangul-input--gyeob-mo nil))
+    (hangul-input-term--update-overlay nil)
     (setq hangul-input--term-backend nil)
     (message "Hangul input OFF")))
 

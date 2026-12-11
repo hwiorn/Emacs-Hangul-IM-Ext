@@ -685,5 +685,29 @@ Returns the buffer contents."
           (should (equal (nreverse sent) '("\x7f" " " "\r")))
           (hangul-input-term-toggle))))))
 
+(ert-deftest hangul-test-overlay-preedit-does-not-mutate-buffer ()
+  "Composing state must render in `quail-overlay' after-string without mutating buffer."
+  (let ((hangul-input-current-layout-name "Sin3-P2"))
+    (with-temp-buffer
+      (setq hangul-input--automata-state nil
+            hangul-input--gyeob-mo nil)
+      (quail-setup-overlays nil)
+      (unwind-protect
+          (progn
+            (hangul-input--process-seq-key ?m)
+            (should (equal (buffer-string) ""))
+            (should (equal (substring-no-properties (overlay-get quail-overlay 'after-string)) "ᄒ"))
+            (hangul-input--process-seq-key ?f)
+            (should (equal (buffer-string) ""))
+            (should (equal (substring-no-properties (overlay-get quail-overlay 'after-string)) "하"))
+            (hangul-input--process-seq-key ?s)
+            (should (equal (buffer-string) ""))
+            (should (equal (substring-no-properties (overlay-get quail-overlay 'after-string)) "한"))
+            ;; Next syllable commits "한" to buffer and shows "ᄀ" in overlay
+            (hangul-input--process-seq-key ?k)
+            (should (equal (buffer-string) "한"))
+            (should (equal (substring-no-properties (overlay-get quail-overlay 'after-string)) "ᄀ")))
+        (quail-delete-overlays)))))
+
 (provide 'hangul-input-test)
 ;;; hangul-input-test.el ends here
