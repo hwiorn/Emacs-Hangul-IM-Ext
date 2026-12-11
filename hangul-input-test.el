@@ -663,5 +663,27 @@ Returns the buffer contents."
           (should (equal (apply #'concat (nreverse sent)) "한글 권 의 곺"))
           (hangul-input-term-toggle))))))
 
+(ert-deftest hangul-test-term-gui-backspace-and-return ()
+  "GUI symbol events `backspace' and `return' in `term-mode' must not error."
+  (let ((sent '())
+        (test-map (make-sparse-keymap)))
+    (cl-progv '(term-raw-map) (list test-map)
+      (cl-letf (((symbol-function 'term-send-raw-string) (lambda (s) (push s sent)))
+                ((symbol-function 'term-send-raw)
+                 (lambda () (error "term-send-raw must not be called for symbol events"))))
+        (with-temp-buffer
+          (setq major-mode 'term-mode)
+          (use-local-map test-map)
+          (hangul-input-term-toggle)
+          ;; Empty state + GUI backspace / space / return symbols
+          (let ((last-command-event 'backspace))
+            (hangul-input-term-backspace))
+          (let ((last-command-event ?\s))
+            (hangul-input-term-commit-and-send))
+          (let ((last-command-event 'return))
+            (hangul-input-term-commit-and-send))
+          (should (equal (nreverse sent) '("\x7f" " " "\r")))
+          (hangul-input-term-toggle))))))
+
 (provide 'hangul-input-test)
 ;;; hangul-input-test.el ends here

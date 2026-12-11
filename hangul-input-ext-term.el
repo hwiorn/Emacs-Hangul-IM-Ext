@@ -27,6 +27,8 @@
 (declare-function term-send-raw-string "term" (chars))
 (declare-function vterm-send-string "vterm" (string &optional paste-p))
 (declare-function vterm--self-insert "vterm" ())
+(declare-function vterm-send-backspace "vterm" ())
+(declare-function vterm-send-space "vterm" ())
 (declare-function vterm-send-return "vterm" ())
 (declare-function vtermrs-send-string "vtermrs" (string))
 (declare-function vtermrs--self-insert "vtermrs" ())
@@ -85,6 +87,9 @@
     (list :keymap vterm-mode-map
           :send-fn #'vterm-send-string
           :raw-fn (if (fboundp 'vterm--self-insert) #'vterm--self-insert #'vterm-send-return)
+          :del-fn (if (fboundp 'vterm-send-backspace) #'vterm-send-backspace (lambda () (vterm-send-string "\x7f")))
+          :spc-fn (if (fboundp 'vterm-send-space) #'vterm-send-space (lambda () (vterm-send-string " ")))
+          :ret-fn (if (fboundp 'vterm-send-return) #'vterm-send-return (lambda () (vterm-send-string "\r")))
           :name "vterm"))
    ;; eat (standalone, not eshell integration)
    ((and (derived-mode-p 'eat-mode)
@@ -93,6 +98,9 @@
     (list :keymap eat-semi-char-mode-map
           :send-fn (lambda (s) (eat-send-string-as-yank nil s))
           :raw-fn #'eat-self-input
+          :del-fn (lambda () (eat-send-string-as-yank nil "\x7f"))
+          :spc-fn (lambda () (eat-send-string-as-yank nil " "))
+          :ret-fn (lambda () (eat-send-string-as-yank nil "\r"))
           :name "eat"))
    ;; term / ansi-term
    ((and (derived-mode-p 'term-mode)
@@ -101,6 +109,9 @@
     (list :keymap term-raw-map
           :send-fn #'term-send-raw-string
           :raw-fn #'term-send-raw
+          :del-fn (lambda () (term-send-raw-string "\x7f"))
+          :spc-fn (lambda () (term-send-raw-string " "))
+          :ret-fn (lambda () (term-send-raw-string "\r"))
           :name "term"))
    (t nil)))
 
